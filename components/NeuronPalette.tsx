@@ -12,6 +12,7 @@ import ContextMenu, { ContextMenuItem } from './ContextMenu';
 import { refreshMenuItem, useRefreshMenu } from '../hooks/useRefreshMenu';
 import BuzzdetectGraphSettings from './buzzdetect/BuzzdetectGraphSettings';
 import DraftNumberInput from './DraftNumberInput';
+import { SubsetThresholdInput } from './buzzdetect/SubsetInputs';
 import ColorSwatchPicker from './ColorSwatchPicker';
 import { tooltips } from '../copy/tooltips';
 import { neuronPalette as copy } from '../copy/ui';
@@ -278,13 +279,10 @@ function NeuronPalette({
       );
     }
     return (
-      <DraftNumberInput
+      <SubsetThresholdInput
         value={subsetThresholds[n] ?? null}
         onCommit={(v) => onSubsetThresholdChange(n, v)}
-        allowEmpty
-        placeholder={copy.settingsSubsetOff}
         className={`w-10 bg-slate-900/70 border rounded px-1 py-px text-[11px] text-right font-mono text-[#e65161] placeholder:text-[#e65161]/40 outline-none focus:border-[#e65161] transition-colors ${isSubset ? 'border-[#e65161]/50' : 'border-slate-700/70 hover:border-slate-500'}`}
-        tooltip={tooltips.buzzdetectSubsetThreshold}
       />
     );
   };

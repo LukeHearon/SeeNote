@@ -1790,7 +1790,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
             ),
           } : null}
           spectrogramNotice={subset.subsetEmpty && (
-            <SubsetEmptyNotice onTurnOff={() => buzzdetect.setBuzzdetectSubsetEnabled(false)} />
+            <SubsetEmptyNotice buzzdetect={buzzdetect} subset={subset} />
           )}
           overlay={!videoSrc && (
                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none">

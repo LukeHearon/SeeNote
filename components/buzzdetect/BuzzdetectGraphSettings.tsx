@@ -1,8 +1,9 @@
 import { RotateCcw, X } from 'lucide-react';
 import type { BuzzdetectData, BuzzdetectSeriesMode } from '../../types';
 import type { SubsetStats } from '../../utils/buzzdetectStats';
-import { clamp, formatTime } from '../../utils/helpers';
+import { formatTime } from '../../utils/helpers';
 import DraftNumberInput from '../DraftNumberInput';
+import { MinDetectionRateInput } from './SubsetInputs';
 import { tooltips } from '../../copy/tooltips';
 import { neuronPalette as copy } from '../../copy/ui';
 
@@ -161,10 +162,9 @@ export default function BuzzdetectGraphSettings({
             {seriesMode === 'detectionRate' && (
               <div className="flex items-center gap-2">
                 <span className="flex-1 text-[10px] text-slate-300">{copy.subsetMinRateLabel}</span>
-                <DraftNumberInput
+                <MinDetectionRateInput
                   value={minDetectionRate}
-                  onCommit={(v) => { if (v !== null) onMinDetectionRateChange(clamp(v, 0, 1)); }}
-                  min={0}
+                  onChange={onMinDetectionRateChange}
                   className="w-12 bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[11px] text-right text-slate-200 outline-none focus:border-[#e65161]"
                 />
               </div>

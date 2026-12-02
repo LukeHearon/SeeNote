@@ -658,7 +658,7 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
             ),
           } : null}
           spectrogramNotice={subset.subsetEmpty && (
-            <SubsetEmptyNotice onTurnOff={() => setBuzzdetectSubsetEnabled(false)} />
+            <SubsetEmptyNotice buzzdetect={buzzdetect} subset={subset} />
           )}
           overlay={!videoSrc && (
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
