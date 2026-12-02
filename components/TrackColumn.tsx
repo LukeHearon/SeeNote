@@ -26,6 +26,8 @@ interface Props {
     settingsOpen: boolean;
     onToggleSettings: () => void;
   };
+  /** An absolute notice laid over the spectrogram (the empty-subset notice); it travels with the spectrogram. */
+  spectrogramNotice?: ReactNode;
   /** Absolute overlays for the lower pane (the no-media notice). */
   overlay?: ReactNode;
 }
@@ -56,7 +58,7 @@ function HeaderGear({ on, onClick }: { on: boolean; onClick: () => void }) {
  * rest then take its space, and a bar along the bottom brings any of them back.
  * The toolbar always stays here.
  */
-export default function TrackColumn({ popouts, video, toolbar, spectrogram, spectrogramSettings, buzzdetect, overlay }: Props) {
+export default function TrackColumn({ popouts, video, toolbar, spectrogram, spectrogramSettings, spectrogramNotice, buzzdetect, overlay }: Props) {
   const videoPopped = video !== null && popouts.isPopped('video');
   const spectrogramPopped = popouts.isPopped('spectrogram');
   const buzzPopped = buzzdetect !== null && popouts.isPopped('buzzdetect');
@@ -83,6 +85,7 @@ export default function TrackColumn({ popouts, video, toolbar, spectrogram, spec
   const spectrogramBody = (popOutButton: ReactNode) => (
     <div className="flex-1 relative overflow-hidden">
       {spectrogram}
+      {spectrogramNotice}
       {settingsPanel}
       {popOutButton}
     </div>

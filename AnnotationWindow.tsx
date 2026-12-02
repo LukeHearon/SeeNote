@@ -59,6 +59,7 @@ import FindLabelPanel from './components/FindLabelPanel';
 import TransportToolbar from './components/TransportToolbar';
 import { SpectrogramSettingsPanel } from './components/controls/SpectrogramSettingsPanel';
 import TrackColumn from './components/TrackColumn';
+import SubsetEmptyNotice from './components/SubsetEmptyNotice';
 import { usePopouts } from './hooks/usePopouts';
 import { BuzzdetectNeuronPalette, BuzzdetectSettingsBlock, BuzzdetectTrackPanel } from './components/buzzdetect/BuzzdetectViews';
 import MessageDialog from './components/MessageDialog';
@@ -1788,6 +1789,9 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
                />
             ),
           } : null}
+          spectrogramNotice={subset.subsetEmpty && (
+            <SubsetEmptyNotice onTurnOff={() => buzzdetect.setBuzzdetectSubsetEnabled(false)} />
+          )}
           overlay={!videoSrc && (
                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                      <div className="text-slate-600 text-center">

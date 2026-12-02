@@ -24,6 +24,11 @@ export interface SubsetTimelineApi {
    */
   subsetActive: boolean;
   /**
+   * The subset is engaged on loaded results but kept no audio at all — the
+   * track is empty, and the window says so over the spectrogram.
+   */
+  subsetEmpty: boolean;
+  /**
    * The isolation the graph actually draws: the picked neurons while the master
    * switch is on, nothing otherwise — one list rather than a set and a flag.
    */
@@ -101,6 +106,7 @@ export function useSubsetTimeline(
   );
   const displayDuration = timeline.duration;
   const subsetActive = subsetCriteria !== null;
+  const subsetEmpty = subsetActive && buzzdetectData !== null && timeline.spans.length === 0;
 
   const activeIsolatedNeurons = useMemo(
     () => (buzzdetectIsolateEnabled ? buzzdetectIsolatedNeurons : EMPTY_STRING_LIST),
@@ -164,7 +170,7 @@ export function useSubsetTimeline(
   );
 
   return {
-    subsetCriteria, timeline, displayDuration, subsetActive, activeIsolatedNeurons,
+    subsetCriteria, timeline, displayDuration, subsetActive, subsetEmpty, activeIsolatedNeurons,
     subsetGrainSec, subsetSourceRanges, subsetStats: stats, displayBuzzdetectData,
     effectiveVideoMode, effectiveVideoModeRef, timelineRef, displayDurationRef,
     subsetGrainRef, subsetSourceRangesRef, selectionToSource, selectAllSpanAt,

@@ -7,6 +7,7 @@ import DebugConsole, { type DebugLog } from './components/DebugConsole';
 import { HelpHighlightHost } from './components/HelpHighlightHost';
 import TransportToolbar from './components/TransportToolbar';
 import TrackColumn from './components/TrackColumn';
+import SubsetEmptyNotice from './components/SubsetEmptyNotice';
 import { usePopouts } from './hooks/usePopouts';
 import { BuzzdetectNeuronPalette, BuzzdetectSettingsBlock, BuzzdetectTrackPanel } from './components/buzzdetect/BuzzdetectViews';
 import SidebarStack from './components/SidebarStack';
@@ -656,6 +657,9 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
               />
             ),
           } : null}
+          spectrogramNotice={subset.subsetEmpty && (
+            <SubsetEmptyNotice onTurnOff={() => setBuzzdetectSubsetEnabled(false)} />
+          )}
           overlay={!videoSrc && (
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
               <div className="text-slate-600 text-center">

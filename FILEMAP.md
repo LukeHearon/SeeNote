@@ -34,6 +34,7 @@ Quick reference for agents. One phrase per file.
 - `components/TransportToolbar.tsx` — Toolbar wired to usePlaybackTransport + useBandPassFilter; used by both windows
 - `components/VideoSection.tsx` — video pane, its collapsed bar and the split handle; used by both windows
 - `components/TrackColumn.tsx` — the column right of the sidebar (video, toolbar, spectrogram, buzzdetect results); owns the pop-out layout: popped panels leave, the rest stretch into the space, a bottom bar pops them back. Used by both windows
+- `components/SubsetEmptyNotice.tsx` — notice over the spectrogram when a buzzdetect subset keeps no audio, with a button to turn the subset off. Used by both windows
 - `components/PopoutPortal.tsx` — renders children into a `window.open` window (React portal, so state stays shared) with a pop-in header; Rust side is `build_main_window`'s `on_new_window` in `commands/window.rs`
 - `components/PopOutButton.tsx` — the corner button that pops a panel out
 - `components/buzzdetect/BuzzdetectGraphSettings.tsx` — the graph-wide buzzdetect settings block; in the neuron palette, or in the results panel's popout

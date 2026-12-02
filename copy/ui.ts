@@ -408,6 +408,9 @@ export const videoPlayer = {
 export const buzzdetectPanel = {
   get noActivations() { return getOverride('ui.buzzdetectPanel.noActivations') ?? "No buzzdetect activations for this track"; },
   get subsetEmpty() { return getOverride('ui.buzzdetectPanel.subsetEmpty') ?? "No frames meet the subset criteria"; },
+  get subsetEmptyTitle() { return getOverride('ui.buzzdetectPanel.subsetEmptyTitle') ?? "No audio meets the subset criteria"; },
+  get subsetEmptyHint() { return getOverride('ui.buzzdetectPanel.subsetEmptyHint') ?? "Lower a Subset at value or the min detection rate to keep more of this track."; },
+  get subsetTurnOff() { return getOverride('ui.buzzdetectPanel.subsetTurnOff') ?? "Turn off subset"; },
   get detection() { return getOverride('ui.buzzdetectPanel.detection') ?? "Detection"; },
   get noDetection() { return getOverride('ui.buzzdetectPanel.noDetection') ?? "No Detection"; },
   get rescaledMax() { return getOverride('ui.buzzdetectPanel.rescaledMax') ?? "Max"; },
