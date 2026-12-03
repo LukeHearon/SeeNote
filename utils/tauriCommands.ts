@@ -642,11 +642,18 @@ export interface BuzzdetectModel {
   classes: string[];
   framelengthS: number | null;
   description: string | null;
+  /** Has the reduced-precision graph a GPU can run. */
+  hasFp16: boolean;
 }
 
 /** The engine found at a buzzdetect install, and the models it can run.
  * Rejects with a message when there's no engine there. */
-export const buzzdetectEngineInfo = (appPath: string): Promise<{ engine: string; models: BuzzdetectModel[] }> =>
+export const buzzdetectEngineInfo = (appPath: string): Promise<{
+  engine: string;
+  models: BuzzdetectModel[];
+  /** GPU providers the install was built with; null when it doesn't say. */
+  gpuProviders: string[] | null;
+}> =>
   invoke('buzzdetect_engine_info', { appPath });
 
 /** buzzdetect's usual install location on this platform, if it's there. */

@@ -5,7 +5,7 @@ import type { ProjectFormValues } from '../utils/projectForm';
 import type { BuzzdetectAnalysisSettings } from '../types';
 import { useAppSettings, updateAppSettings } from '../hooks/useAppSettings';
 import { useBuzzdetectEngine, useBuzzdetectManifest } from '../hooks/useBuzzdetectEngine';
-import { defaultAnalysisSettings, manifestBlocker, settingsFromManifest } from '../utils/buzzdetectAnalysis';
+import { defaultAnalysisSettings, lockToManifest, manifestBlocker } from '../utils/buzzdetectAnalysis';
 import { openFileDialog } from '../utils/tauriCommands';
 import { resolveInputPath } from '../utils/projectPaths';
 import DirectoryField from './DirectoryField';
@@ -55,7 +55,7 @@ export default function BuzzdetectSettingsFields({ projectDir, values, onChange,
   // A folder that already has results dictates the settings.
   useEffect(() => {
     if (!locked || !manifest) return;
-    const fromManifest = settingsFromManifest(manifest);
+    const fromManifest = lockToManifest(analysis, manifest);
     if (JSON.stringify(fromManifest) !== JSON.stringify(analysis)) onChange({ buzzdetectAnalysis: fromManifest });
   }, [locked, manifest]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -68,6 +68,26 @@ export default function BuzzdetectSettingsFields({ projectDir, values, onChange,
     setAnalysis({ classesOut: classes.filter(x => on.has(x)) });
   };
   const allOn = !!analysis && classes.length > 0 && classes.every(c => analysis.classesOut.includes(c));
+  // The number format is locked once a run has recorded it: fp16 pins the GPU
+  // and reduced precision, fp32 rules reduced precision out.
+  const dtypeLocked = locked ? manifest?.inferenceDtype ?? null : null;
+  const checkbox = (
+    label: string, hint: string, checked: boolean, disabled: boolean, onToggle: (on: boolean) => void,
+  ) => (
+    <label className={`flex items-start gap-2 select-none ${disabled ? 'opacity-60' : 'cursor-pointer'}`}>
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={e => onToggle(e.target.checked)}
+        className="mt-0.5 accent-blue-500"
+      />
+      <span>
+        <span className="block text-sm text-gray-200">{label}</span>
+        <span className="block text-xs text-gray-500 mt-0.5">{hint}</span>
+      </span>
+    </label>
+  );
 
   const inputClass = 'bg-gray-800 border border-gray-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-blue-500 disabled:opacity-60';
 
@@ -197,19 +217,16 @@ export default function BuzzdetectSettingsFields({ projectDir, values, onChange,
                   />}
             </div>
 
-            <label className={`flex items-start gap-2 select-none ${locked ? 'opacity-60' : 'cursor-pointer'}`}>
-              <input
-                type="checkbox"
-                checked={analysis.fullQualityDecode}
-                disabled={locked}
-                onChange={e => setAnalysis({ fullQualityDecode: e.target.checked })}
-                className="mt-0.5 accent-blue-500"
-              />
-              <span>
-                <span className="block text-sm text-gray-200">{copy.fullQualityLabel}</span>
-                <span className="block text-xs text-gray-500 mt-0.5">{copy.fullQualityHint}</span>
-              </span>
-            </label>
+            {checkbox(copy.fullQualityLabel, copy.fullQualityHint, analysis.fullQualityDecode, locked,
+              on => setAnalysis({ fullQualityDecode: on }))}
+            {checkbox(copy.gpuLabel, engine.gpu ? copy.gpuHint : copy.gpuUnavailable, !!analysis.useGpu,
+              dtypeLocked === 'fp16' || (!engine.gpu && !analysis.useGpu),
+              on => setAnalysis(on ? { useGpu: true } : { useGpu: false, fp16: false }))}
+            {checkbox(copy.fp16Label, model && !model.hasFp16 ? copy.fp16Unavailable : copy.fp16Hint, !!analysis.fp16,
+              !!dtypeLocked || !analysis.useGpu || (!!model && !model.hasFp16 && !analysis.fp16),
+              on => setAnalysis({ fp16: on }))}
+            {checkbox(copy.lowPriorityLabel, copy.lowPriorityHint, !!analysis.lowPriority, false,
+              on => setAnalysis({ lowPriority: on }))}
           </>
         )}
 

@@ -102,6 +102,8 @@ pub struct ModelEntry {
     pub classes: Vec<String>,
     pub framelength_s: Option<f64>,
     pub description: Option<String>,
+    /// Has the reduced-precision graph (`model.fp16.onnx`) a GPU can run.
+    pub has_fp16: bool,
 }
 
 /// The models in `roots`, first root winning a name collision, as the engine
@@ -124,6 +126,7 @@ fn list_models(roots: &[PathBuf]) -> Vec<ModelEntry> {
                 classes: classes.iter().filter_map(|c| c.as_str().map(String::from)).collect(),
                 framelength_s: config.get("framelength_s").and_then(|v| v.as_f64()),
                 description: config.get("description").and_then(|v| v.as_str()).map(String::from),
+                has_fp16: entry.path().join("model.fp16.onnx").is_file(),
             });
         }
     }
@@ -137,6 +140,22 @@ pub struct EngineInfo {
     /// The program that will be run, for the settings to show.
     pub engine: String,
     pub models: Vec<ModelEntry>,
+    /// The GPU execution providers the install was built with
+    /// (`engine-payload/gpu-providers.json`); None when it doesn't say, as for
+    /// a repository clone.
+    pub gpu_providers: Option<Vec<String>>,
+}
+
+/// What an app install's build recorded about GPU support.
+fn gpu_providers(workdir: &Path) -> Option<Vec<String>> {
+    let text = std::fs::read_to_string(workdir.join("gpu-providers.json")).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    Some(
+        value.get("gpu_providers")?.as_array()?
+            .iter()
+            .filter_map(|p| p.as_str().map(String::from))
+            .collect(),
+    )
 }
 
 /// Check that `app_path` holds a buzzdetect engine, and list the models it can
@@ -151,6 +170,7 @@ pub async fn buzzdetect_engine_info(app: tauri::AppHandle, app_path: String) -> 
         Ok(EngineInfo {
             engine: engine.program.to_string_lossy().to_string(),
             models: list_models(&roots),
+            gpu_providers: gpu_providers(&engine.workdir),
         })
     })
     .await
@@ -195,6 +215,15 @@ pub struct RunRequest {
     pub dir_out: String,
     /// The file, relative to `dir_audio`.
     pub file: String,
+    /// One GPU worker instead of one CPU worker.
+    #[serde(default)]
+    pub use_gpu: bool,
+    /// Let the GPU worker run the model's reduced-precision graph.
+    #[serde(default)]
+    pub fp16: bool,
+    /// Run at a lower CPU priority.
+    #[serde(default)]
+    pub low_priority: bool,
 }
 
 /// The command line for a run. `--classes_out` takes any number of values, so
@@ -213,9 +242,14 @@ fn run_args(req: &RunRequest) -> Vec<String> {
         req.gain.to_string(),
         "--full_quality_decode".to_string(),
         req.full_quality_decode.to_string(),
-        // SeeNote is decoding audio and drawing at the same time.
+        // One worker, on the GPU or the CPU: buzzdetect refuses a reduced-
+        // precision run with any CPU worker, whose results would be fp32.
+        "--analyzers_gpu".to_string(),
+        (if req.use_gpu { "1" } else { "0" }).to_string(),
+        "--analyzers_cpu".to_string(),
+        (if req.use_gpu { "0" } else { "1" }).to_string(),
         "--low_priority".to_string(),
-        "true".to_string(),
+        req.low_priority.to_string(),
         "--verbosity_print".to_string(),
         "INFO".to_string(),
         "--classes_out".to_string(),
@@ -285,6 +319,9 @@ pub async fn start_buzzdetect_run(req: RunRequest, on_event: Channel<RunEvent>) 
     cmd.args(run_args(&req))
         .current_dir(&engine.workdir)
         .env("PYTHONUNBUFFERED", "1")
+        // Reduced precision is an environment switch, not an argument
+        // (buzzdetect/engine/src/inference/onnx.py).
+        .env("BUZZDETECT_GPU_FP16", if req.use_gpu && req.fp16 { "1" } else { "0" })
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -467,6 +504,7 @@ mod tests {
         assert_eq!(models[1].classes, ["ins_buzz", "human"]);
         assert_eq!(models[1].framelength_s, Some(0.96));
         assert_eq!(models[0].description.as_deref(), Some("d"));
+        assert!(!models[1].has_fp16);
     }
 
     #[test]
@@ -480,11 +518,17 @@ mod tests {
             dir_audio: "/media".into(),
             dir_out: "/results".into(),
             file: "site A/rec.wav".into(),
+            use_gpu: true,
+            fp16: true,
+            low_priority: false,
         };
         let args = run_args(&req);
         let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
         assert_eq!(after("--only"), "site A/rec.wav");
         assert_eq!(after("--gain"), "1.5");
+        assert_eq!(after("--analyzers_gpu"), "1");
+        assert_eq!(after("--analyzers_cpu"), "0");
+        assert_eq!(after("--low_priority"), "false");
         assert_eq!(&args[args.len() - 3..], ["--classes_out", "ins_buzz", "human"]);
     }
 

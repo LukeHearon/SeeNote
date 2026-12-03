@@ -17,6 +17,9 @@ export interface BuzzdetectEngineState {
   autoDetected: boolean;
   /** The models the install can run; empty until it answers or when it fails. */
   models: BuzzdetectModel[];
+  /** Whether the install can use a GPU: false when its build has no GPU
+   *  provider, true when it has one or doesn't say (a repository clone). */
+  gpu: boolean;
   /** Why the install can't be used, or null. */
   error: string | null;
   loading: boolean;
@@ -36,14 +39,16 @@ export function useBuzzdetectEngine(override?: string): BuzzdetectEngineState {
   const appPath = override !== undefined ? override.trim() : saved || found || '';
   const autoDetected = override === undefined && !saved && !!found;
 
-  const [state, setState] = useState<{ path: string; models: BuzzdetectModel[]; error: string | null } | null>(null);
+  const [state, setState] = useState<{ path: string; models: BuzzdetectModel[]; gpu: boolean; error: string | null } | null>(null);
   useEffect(() => {
-    if (!appPath) { setState({ path: '', models: [], error: null }); return; }
+    if (!appPath) { setState({ path: '', models: [], gpu: false, error: null }); return; }
     let cancelled = false;
     const t = setTimeout(() => {
       buzzdetectEngineInfo(appPath)
-        .then(info => { if (!cancelled) setState({ path: appPath, models: info.models, error: null }); })
-        .catch(err => { if (!cancelled) setState({ path: appPath, models: [], error: String(err) }); });
+        .then(info => {
+          if (!cancelled) setState({ path: appPath, models: info.models, gpu: info.gpuProviders?.length !== 0, error: null });
+        })
+        .catch(err => { if (!cancelled) setState({ path: appPath, models: [], gpu: false, error: String(err) }); });
     }, 250);
     return () => { cancelled = true; clearTimeout(t); };
   }, [appPath]);
@@ -53,6 +58,7 @@ export function useBuzzdetectEngine(override?: string): BuzzdetectEngineState {
     appPath,
     autoDetected,
     models: current?.models ?? [],
+    gpu: current?.gpu ?? false,
     error: current?.error ?? null,
     loading: !!appPath && !current,
   };

@@ -555,4 +555,12 @@ export interface BuzzdetectAnalysisSettings {
   gain: number;
   /** Resample at soxr's HQ instead of the faster QQ. */
   fullQualityDecode: boolean;
+  // How the run goes. Only the number format these make (fp32, or fp16 for
+  // reduced precision on the GPU) is locked by a manifest.
+  /** Analyze on the GPU instead of the CPU. */
+  useGpu?: boolean;
+  /** On the GPU, run the model's reduced-precision (fp16) graph. */
+  fp16?: boolean;
+  /** Run at a lower CPU priority, so other programs stay responsive. */
+  lowPriority?: boolean;
 }

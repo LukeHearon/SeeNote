@@ -64,7 +64,7 @@ export function useBuzzdetectRun({ project, trackPath, hasResults, onResultsGrew
     !resultsDir ? 'Set a Results Directory under Project Settings → buzzdetect.'
     : !engine.appPath ? 'Choose the buzzdetect app under Project Settings → buzzdetect.'
     : engine.error ?? (engine.loading || !manifestLoaded ? 'Checking buzzdetect…' : null)
-      ?? analysisProblem(settings, engine.models, manifest)
+      ?? analysisProblem(settings, engine.models, manifest, engine.gpu)
       ?? (trackPath && isInsideDir(mediaRoot, trackPath) ? null : 'Open a track to analyze it.');
 
   const [run, setRun] = useState<{

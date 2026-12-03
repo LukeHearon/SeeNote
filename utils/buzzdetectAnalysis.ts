@@ -47,40 +47,54 @@ export function parseLockingManifest(text: string): LockingManifest | null {
   };
 }
 
-/** The settings a locked folder dictates. */
-export function settingsFromManifest(m: LockingManifest): BuzzdetectAnalysisSettings {
-  return {
+/** The number format a run computes in: fp16 exactly when it runs on the GPU
+ *  with reduced precision and the model has the fp16 graph, as buzzdetect
+ *  decides it (engine/src/inference/onnx.py run_dtype). */
+export function runDtype(s: BuzzdetectAnalysisSettings, model: BuzzdetectModel | undefined): 'fp16' | 'fp32' {
+  return s.useGpu && s.fp16 && model?.hasFp16 ? 'fp16' : 'fp32';
+}
+
+/**
+ * `current` with everything a locked folder dictates: the model, classes, gain
+ * and decoding, and the number format. An fp16 folder needs the GPU and
+ * reduced precision; an fp32 one rules reduced precision out but leaves the
+ * processor free. Settings a manifest doesn't record (low priority) are kept.
+ */
+export function lockToManifest(current: BuzzdetectAnalysisSettings | null | undefined, m: LockingManifest): BuzzdetectAnalysisSettings {
+  const locked: BuzzdetectAnalysisSettings = {
+    ...current,
     modelname: m.modelname,
     classesOut: m.classesOut ?? [],
     gain: m.gain,
     fullQualityDecode: m.fullQualityDecode,
   };
+  if (m.inferenceDtype === 'fp16') return { ...locked, useGpu: true, fp16: true };
+  if (m.inferenceDtype === 'fp32') return { ...locked, fp16: false };
+  return locked;
 }
 
-/** Starting settings for a model: every class, unchanged audio, fast decoding. */
+/** Starting settings for a model: every class, unchanged audio, fast decoding, on the CPU. */
 export function defaultAnalysisSettings(model: BuzzdetectModel): BuzzdetectAnalysisSettings {
-  return { modelname: model.name, classesOut: [...model.classes], gain: 1, fullQualityDecode: false };
+  return {
+    modelname: model.name, classesOut: [...model.classes], gain: 1, fullQualityDecode: false,
+    useGpu: false, fp16: false, lowPriority: false,
+  };
 }
 
 /**
  * Why a folder's existing results rule out any run from SeeNote, whatever its
- * settings, or null. SeeNote writes activations from the CPU, which computes in
- * full precision, so it can't add to a folder of detections or of results
- * computed in reduced precision on a GPU.
+ * settings, or null. SeeNote writes activations, so it can't add to a folder
+ * of detections.
  */
 export function manifestBlocker(m: LockingManifest | null): string | null {
-  if (!m) return null;
-  if (m.outputMode === 'detections') {
-    return 'This results folder holds buzzdetect detections, not activations. SeeNote can only add activations, so choose another buzzdetect directory to analyze into.';
-  }
-  if (m.inferenceDtype === 'fp16') {
-    return 'This results folder was analyzed in reduced precision (fp16) on a GPU. SeeNote runs buzzdetect on the CPU in full precision, and the two cannot share a folder.';
+  if (m?.outputMode === 'detections') {
+    return 'This results folder holds buzzdetect detections, not activations. SeeNote can only add activations, so choose another Results Directory to analyze into.';
   }
   return null;
 }
 
 /** How `s` differs from what a folder's manifest locked, one line per setting. */
-export function manifestConflicts(s: BuzzdetectAnalysisSettings, m: LockingManifest): string[] {
+export function manifestConflicts(s: BuzzdetectAnalysisSettings, m: LockingManifest, model?: BuzzdetectModel): string[] {
   const out: string[] = [];
   if (s.modelname !== m.modelname) out.push(`model: the folder has ${m.modelname}, the settings say ${s.modelname}`);
   if (m.classesOut) {
@@ -94,18 +108,24 @@ export function manifestConflicts(s: BuzzdetectAnalysisSettings, m: LockingManif
   if (s.fullQualityDecode !== m.fullQualityDecode) {
     out.push(`full quality decoding: the folder has it ${m.fullQualityDecode ? 'on' : 'off'}`);
   }
+  if (m.inferenceDtype && model && runDtype(s, model) !== m.inferenceDtype) {
+    out.push(m.inferenceDtype === 'fp16'
+      ? 'precision: the folder was analyzed in reduced precision (fp16) on a GPU'
+      : 'precision: the folder was analyzed in full precision (fp32)');
+  }
   return out;
 }
 
 /**
  * Why SeeNote can't analyze with these settings, or null if it can: settings
- * missing or incomplete, a model this install doesn't have, or a folder whose
- * manifest rules the run out.
+ * missing or incomplete, a model this install doesn't have, a GPU or fp16
+ * graph that isn't there, or a folder whose manifest rules the run out.
  */
 export function analysisProblem(
   s: BuzzdetectAnalysisSettings | undefined,
   models: BuzzdetectModel[],
   manifest: LockingManifest | null,
+  gpu = true,
 ): string | null {
   const blocker = manifestBlocker(manifest);
   if (blocker) return blocker;
@@ -116,8 +136,12 @@ export function analysisProblem(
   const unknown = s.classesOut.filter(c => !model.classes.includes(c));
   if (unknown.length) return `${s.modelname} has no class named ${unknown.join(', ')}.`;
   if (!(Number.isFinite(s.gain) && s.gain > 0)) return 'Gain must be a number greater than 0.';
+  if (s.useGpu && !gpu) return 'This buzzdetect install has no GPU support. Turn off Use GPU.';
+  if (s.useGpu && s.fp16 && !model.hasFp16) {
+    return `${s.modelname} has no reduced-precision (fp16) graph. Turn off Reduced precision.`;
+  }
   if (manifest) {
-    const conflicts = manifestConflicts(s, manifest);
+    const conflicts = manifestConflicts(s, manifest, model);
     if (conflicts.length) return `These settings don't match the results already in the folder (${conflicts.join('; ')}).`;
   }
   return null;

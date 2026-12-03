@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import {
   analysisProblem, defaultAnalysisSettings, engineErrorFromLine, foldProgress, manifestBlocker, manifestConflicts,
-  NO_PROGRESS, parseLockingManifest, progressFraction, rollingRate, settingsFromManifest,
+  NO_PROGRESS, parseLockingManifest, progressFraction, lockToManifest, rollingRate, runDtype,
 } from '../utils/buzzdetectAnalysis';
 
-const model = { name: 'balanced_v1', classes: ['ins_buzz', 'ambient_rain', 'human'], framelengthS: 0.96, description: null };
+const model = { name: 'balanced_v1', classes: ['ins_buzz', 'ambient_rain', 'human'], framelengthS: 0.96, description: null, hasFp16: true };
 const manifestText = JSON.stringify({
   modelname: 'balanced_v1', output_mode: 'activations', classes_out: ['human', 'ins_buzz'],
   precision: null, framehop_prop: 1, full_quality_decode: false, gain: 1.0, inference_dtype: 'fp32',
@@ -31,23 +31,36 @@ describe('parseLockingManifest', () => {
 
 describe('locking', () => {
   const m = parseLockingManifest(manifestText)!;
+  const locked = lockToManifest(null, m);
   it('adopts the manifest\'s settings, which then conflict with nothing', () => {
-    expect(manifestConflicts(settingsFromManifest(m), m)).toEqual([]);
-    expect(analysisProblem(settingsFromManifest(m), [model], m)).toBeNull();
+    expect(manifestConflicts(locked, m, model)).toEqual([]);
+    expect(analysisProblem(locked, [model], m)).toBeNull();
   });
   it('compares classes as a set', () => {
-    expect(manifestConflicts({ ...settingsFromManifest(m), classesOut: ['ins_buzz', 'human'] }, m)).toEqual([]);
-    expect(manifestConflicts({ ...settingsFromManifest(m), classesOut: ['ins_buzz'] }, m)).toHaveLength(1);
+    expect(manifestConflicts({ ...locked, classesOut: ['ins_buzz', 'human'] }, m)).toEqual([]);
+    expect(manifestConflicts({ ...locked, classesOut: ['ins_buzz'] }, m)).toHaveLength(1);
   });
   it('names each setting that differs', () => {
     const s = { modelname: 'heavy_v1', classesOut: ['human', 'ins_buzz'], gain: 2, fullQualityDecode: true };
     expect(manifestConflicts(s, m)).toHaveLength(3);
   });
-  it('rules out detections and fp16 folders whatever the settings', () => {
+  it('locks the number format: fp16 means the GPU at reduced precision, fp32 rules it out', () => {
+    const fp16 = lockToManifest({ ...locked, lowPriority: true }, { ...m, inferenceDtype: 'fp16' });
+    expect([fp16.useGpu, fp16.fp16, fp16.lowPriority]).toEqual([true, true, true]);
+    expect(runDtype(fp16, model)).toBe('fp16');
+    const fp32 = lockToManifest({ ...locked, useGpu: true, fp16: true }, m);
+    expect([fp32.useGpu, fp32.fp16]).toEqual([true, false]);
+    expect(runDtype(fp32, model)).toBe('fp32');
+  });
+  it('flags a run whose number format differs from the folder\'s', () => {
+    expect(manifestConflicts({ ...locked, useGpu: true, fp16: true }, m, model)).toEqual([
+      'precision: the folder was analyzed in full precision (fp32)',
+    ]);
+    expect(analysisProblem(locked, [model], { ...m, inferenceDtype: 'fp16' })).toMatch(/fp16/);
+  });
+  it('rules out a detections folder whatever the settings', () => {
     expect(manifestBlocker({ ...m, outputMode: 'detections' })).toMatch(/detections/);
-    expect(manifestBlocker({ ...m, inferenceDtype: 'fp16' })).toMatch(/fp16/);
     expect(manifestBlocker(m)).toBeNull();
-    expect(analysisProblem(settingsFromManifest(m), [model], { ...m, inferenceDtype: 'fp16' })).toMatch(/fp16/);
   });
 });
 
@@ -62,6 +75,11 @@ describe('analysisProblem', () => {
     expect(analysisProblem({ ...ok, classesOut: [] }, [model], null)).toMatch(/at least one class/);
     expect(analysisProblem({ ...ok, classesOut: ['bird'] }, [model], null)).toMatch(/no class named bird/);
     expect(analysisProblem({ ...ok, gain: 0 }, [model], null)).toMatch(/Gain/);
+  });
+  it('needs a GPU for the GPU, and an fp16 graph for reduced precision', () => {
+    expect(analysisProblem({ ...ok, useGpu: true }, [model], null, false)).toMatch(/no GPU support/);
+    expect(analysisProblem({ ...ok, useGpu: true, fp16: true }, [{ ...model, hasFp16: false }], null)).toMatch(/no reduced-precision/);
+    expect(analysisProblem({ ...ok, useGpu: true, fp16: true }, [model], null)).toBeNull();
   });
 });
 
