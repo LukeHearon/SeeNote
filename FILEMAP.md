@@ -41,6 +41,8 @@ Quick reference for agents. One phrase per file.
 - `components/buzzdetect/SubsetInputs.tsx` — the Subset at and Min detection rate fields, shared by the palette, graph settings and the empty-subset notice
 - `components/buzzdetect/BuzzdetectViews.tsx` — neuron palette and activations panel wired to useBuzzdetect + useSubsetTimeline; used by both windows
 - `components/buzzdetect/stripPainter.ts` — canvas painter for the buzzdetect panel's strip
+- `components/buzzdetect/AnalyzeControls.tsx` — the panel's Analyze this file button, Auto-analyze checkbox and run progress bar
+- `components/BuzzdetectSettingsFields.tsx` — the buzzdetect settings tab (results directory, and the Analysis settings block locked to the folder's manifest); used by Project Settings and Create Project
 - `components/spectrogram/canvasPainters.ts` / `overlayPainter.ts` — spectrogram gutter/ticks/joins and overlay drawing, shared with ExampleSpectrogram
 - `components/ConfirmDialog.tsx` — titled dialog with a message and a row of actions; MessageDialog and the delete/import/relink prompts build on it
 - `components/ModalBackdrop.tsx` — modal backdrop with Escape and outside-click dismissal on the shared Escape stack
@@ -109,6 +111,7 @@ Quick reference for agents. One phrase per file.
 - `utils/buzzdetectStats.ts` — what a subset came to (kept seconds, regions, frames), for the palette's readout
 - `utils/buzzdetectRates.ts` — detection-rate Y-axis extents: each neuron's file-wide peak rate at a bin width, and a round axis ceiling
 - `utils/buzzdetectManifest.ts` — reads suggested thresholds from a results folder's `buzzdetect_manifest.json` and prefills unset Detection at values
+- `utils/buzzdetectAnalysis.ts` — analysis settings vs. a folder's manifest lock, what blocks a run, and a run's progress
 - `utils/binIndex.ts` — index lookups over buzzdetect frame starts; frame extent (`frameLength`) and frame spacing (`frameHop`) are separate and never interchangeable
 - `utils/multiAnnotationEdit.ts` — Shift-multi-select math: one shared delta clamped against every member (move / edge resize) and the common-duration / set-duration helpers
 - `utils/annotationProjection.ts` — projects annotations onto the display axis and reconciles edits back to source time
@@ -123,7 +126,8 @@ Quick reference for agents. One phrase per file.
 - `src-tauri/src/commands/archive.rs` — extracts .zip/.tar/.tar.gz archives for "Open Project > From Archive", resolving the same extraction-target path the frontend previews
 - `src-tauri/src/commands/projects.rs` — project CRUD and annotation read/write
 - `src-tauri/src/commands/audio.rs` — spectrogram decode and PCM range commands
-- `src-tauri/src/commands/buzzdetect.rs` — parses `{ident}_buzzdetect.csv` activations, or one CSV picked by path (`read_buzzdetect_file`); CSV only, bin width inferred
+- `src-tauri/src/commands/buzzdetect.rs` — parses `{ident}_buzzdetect.csv` activations, or one CSV picked by path (`read_buzzdetect_file`); CSV only, bin width inferred, frame length from the folder's manifest
+- `src-tauri/src/commands/buzzdetect_engine.rs` — finds a buzzdetect install's engine (app bundle, install folder or repo clone), lists its models, and starts/stops a one-file run (`--only`), streaming its progress
 - `src-tauri/src/commands/shared.rs` — cross-module helpers: audio/video extension tables, `atomic_write`, recursive `walk_files`
 - `src-tauri/src/commands/git_sync/mod.rs` — annotation sync to a remote git repo via embedded libgit2 (no system git required); module entry/exports
 - `src-tauri/src/commands/git_sync/auth.rs` — credentials and auth-error classification for remote git operations
@@ -144,6 +148,8 @@ Quick reference for agents. One phrase per file.
 - `hooks/useCollapsibleSidebar.ts` — width + drag-to-collapse for a docked side panel (the file panel, the guide's section rail, the find dock)
 - `hooks/useDebouncedValue.ts` — a value as of when it last held still; keeps expensive work off the typing path
 - `hooks/useBandPassFilter.ts` — band-pass filter tool state and draw/apply wiring
+- `hooks/useBuzzdetectEngine.ts` — the buzzdetect install in use, its models, and a results folder's manifest
+- `hooks/useBuzzdetectRun.ts` — runs buzzdetect on the open track (on request or auto-analysis), with progress and stop
 - `hooks/useBuzzdetect.ts` — buzzdetect panel state plus the load effect; source is a results dir + ident (project) or one picked CSV (single-file mode)
 - `hooks/useSubsetTimeline.ts` — subset criteria, the timeline they cut, and everything read off it (display duration, effective video mode, kept ranges); shared by both windows
 - `hooks/useSubsetSync.ts` — keeps the chunk cache and the playback engine on the subset's axis (cache installer, timeline-swap effect, video draw clock)
