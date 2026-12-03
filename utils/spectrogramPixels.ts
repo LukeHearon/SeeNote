@@ -180,6 +180,7 @@ export const drawSpectrogramChunk = (
   displayCeil: number,   // dBFS upper display bound
   colMask?: Uint8Array,  // optional per-column (length specWidth) build mask;
                          // columns with value 0 are rendered fully transparent
+  destX = 0,             // canvas column the image's first column lands on
 ) => {
   const { image, px } = imageFor(canvasWidth, canvasHeight);
 
@@ -243,5 +244,5 @@ export const drawSpectrogramChunk = (
     }
   }
 
-  ctx.putImageData(image, 0, 0);
+  ctx.putImageData(image, destX, 0);
 };

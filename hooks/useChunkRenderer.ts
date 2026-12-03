@@ -129,8 +129,6 @@ export function useChunkRenderer({
   // incremental path would otherwise keep showing the old spans' pixels.
   const prevTimelineRef = useRef<Timeline | null>(null);
   const prevDurationRef = useRef(duration);
-  // Tiny canvas for rendering 1-2 new columns per frame in the incremental path.
-  const incrCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // True while the visible viewport still has chunks resolving (first load or a
   // settings-driven rebuild). Drives the "building spectrogram" veil. Computed
@@ -372,8 +370,7 @@ export function useChunkRenderer({
         // O(touched cols × height) vs the full O(bbWidth×height); once the shift
         // exceeds ~half the buffer most columns are new anyway, so the self-blit
         // (which discards everything shifted out of view) stops paying for itself and a
-        // full redraw is the same cost. The scratch canvas that renders the new
-        // columns grows to fit newCols, so any shift up to this cap is painted right.
+        // full redraw is the same cost.
         // Applies in both directions: the backward self-blit is the exact mirror
         // of the forward one, exposing new columns on the left instead of the right.
         const maxIncrCols = Math.floor(bbWidth / 2);
@@ -399,9 +396,9 @@ export function useChunkRenderer({
         const offTier = offTierRef.current;
 
         // Paint a contiguous run of offscreen columns [destStartCol, +count) from
-        // current cache state: build their column data, colormap them on the
-        // grow-only scratch canvas, clear the destination strip (so columns with no
-        // data read as background rather than stale pixels) and blit. Records each
+        // current cache state: build their column data and colormap them straight
+        // into the offscreen strip (columns with no data land transparent, so they
+        // read as background rather than stale pixels). Records each
         // column's source tier (tier+1, or 0 if no data) into offTier. Shared by the
         // new-edge render and the interior dirty-fill so the column-sampling math
         // lives in exactly one place.
@@ -423,25 +420,23 @@ export function useChunkRenderer({
           for (let i = 0; i < count; i++) {
             cb[i] = fillColumn(bbStartCol + destStartCol + i, vd, i * nFreqBins);
           }
-          if (!incrCanvasRef.current) incrCanvasRef.current = document.createElement('canvas');
-          const incrCanvas = incrCanvasRef.current;
-          // Grow-only, rounded to 64-col buckets, so it never resizes (and clears)
-          // during steady playback where count is 1-2.
-          const wantW = Math.ceil(count / 64) * 64;
-          if (incrCanvas.width < wantW) incrCanvas.width = wantW;
-          if (incrCanvas.height !== offscreen.height) incrCanvas.height = offscreen.height;
-          const incrCtx = incrCanvas.getContext('2d');
-          if (!incrCtx) return;
+          // Written straight into the offscreen with putImageData, which
+          // replaces the strip's pixels outright (unbuilt columns included, as
+          // transparent). Never via a scratch canvas and drawImage: one frame can
+          // paint several runs — under a subset each kept stretch's chunk lands
+          // separately — and they all went through the SAME scratch canvas.
+          // WebKit (the Tauri webview on macOS) does not reliably finish one
+          // canvas-to-canvas copy before the next run overwrites the scratch, so
+          // an earlier run received a later run's pixels: one subset segment
+          // drawn as a copy of another. The tier record says both are fine, so
+          // nothing repaints them until a zoom forces a full redraw.
           drawSpectrogramChunk(
-            incrCtx, vd, nFreqBins,
+            offCtx, vd, nFreqBins,
             count, offscreen.height,
             settings.minFreq, settings.maxFreq, sampleRate, settings.frequencyScale,
             settings.displayFloor, settings.displayCeil,
-            cb,
+            cb, destStartCol,
           );
-          offCtx.clearRect(destStartCol, 0, count, offscreen.height);
-          offCtx.drawImage(incrCanvas, 0, 0, count, offscreen.height,
-                           destStartCol, 0, count, offscreen.height);
           for (let i = 0; i < count; i++) offTier[destStartCol + i] = cb[i];
         };
 
