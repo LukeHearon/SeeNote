@@ -4,6 +4,9 @@ import { buzzdetectPanel as copy } from '../../copy/ui';
 import { stageLabel } from '../../utils/buzzdetectAnalysis';
 import type { BuzzdetectRunApi } from '../../hooks/useBuzzdetectRun';
 
+/** A rate as a multiple of real time: "×340", or "×2.5" below ten. */
+const formatRate = (r: number) => `×${r >= 10 ? Math.round(r) : r.toFixed(1)}`;
+
 interface Props {
   run: BuzzdetectRunApi;
   /** What the panel shows for this track: nothing, a partial file, or results. */
@@ -37,6 +40,11 @@ export default function AnalyzeControls({ run, results }: Props) {
         <span className="tabular-nums whitespace-nowrap">
           {pct === null || run.stopping ? stageLabel(run.stage) : `${copy.analyzing} ${pct}%`}
         </span>
+        {run.rate !== null && !run.stopping && (
+          <span className="tabular-nums whitespace-nowrap text-slate-500" data-tooltip={copy.rateTooltip}>
+            {formatRate(run.rate)}
+          </span>
+        )}
         <button
           type="button"
           onClick={run.stop}

@@ -443,6 +443,7 @@ export const buzzdetectPanel = {
   get analyzeTooltip() { return getOverride('ui.buzzdetectPanel.analyzeTooltip') ?? "Run buzzdetect on this track with the project's analysis settings"; },
   get analyzing() { return getOverride('ui.buzzdetectPanel.analyzing') ?? "Analyzing"; },
   get stopAnalysisTooltip() { return getOverride('ui.buzzdetectPanel.stopAnalysisTooltip') ?? "Stop. What's done so far is kept, and the next run picks up from there."; },
+  get rateTooltip() { return getOverride('ui.buzzdetectPanel.rateTooltip') ?? "Analysis speed: seconds of audio analyzed per second, over the last 5 seconds"; },
   get partialResults() { return getOverride('ui.buzzdetectPanel.partialResults') ?? "Analysis not finished"; },
   get finishAnalysisButton() { return getOverride('ui.buzzdetectPanel.finishAnalysisButton') ?? "Finish analyzing"; },
 };

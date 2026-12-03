@@ -181,3 +181,24 @@ export function stageLabel(stage: string | null): string {
     default: return 'Starting buzzdetect…';
   }
 }
+
+/** One finished chunk: when it was reported, and how much audio it covered. */
+export interface ChunkDone { at: number; audioS: number }
+
+/** How far back the analysis rate looks. */
+export const RATE_WINDOW_MS = 5000;
+
+/**
+ * Seconds of audio analyzed per second of wall time, over the last
+ * RATE_WINDOW_MS: the audio of the chunks reported in that window, divided by
+ * the window, or by the time since analysis began while that is shorter.
+ * SeeNote's own measure, not buzzdetect's. Null before analysis has begun.
+ */
+export function rollingRate(chunks: ChunkDone[], now: number, startedAt: number | null): number | null {
+  if (startedAt === null) return null;
+  const span = Math.min(RATE_WINDOW_MS, now - startedAt);
+  if (span <= 0) return null;
+  const from = now - RATE_WINDOW_MS;
+  const audio = chunks.reduce((sum, c) => (c.at > from && c.at <= now ? sum + c.audioS : sum), 0);
+  return audio / (span / 1000);
+}

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Project } from '../types';
 import { startBuzzdetectRun, stopBuzzdetectRun, type BuzzdetectRunEvent } from '../utils/tauriCommands';
 import {
-  analysisProblem, engineErrorFromLine, foldProgress, NO_PROGRESS, progressFraction, type RunProgress,
+  analysisProblem, engineErrorFromLine, foldProgress, NO_PROGRESS, progressFraction, rollingRate,
+  RATE_WINDOW_MS, type ChunkDone, type RunProgress,
 } from '../utils/buzzdetectAnalysis';
 import { isInsideDir } from '../utils/projectPaths';
 import { useBuzzdetectEngine, useBuzzdetectManifest } from './useBuzzdetectEngine';
@@ -16,6 +17,9 @@ export interface BuzzdetectRunApi {
   fraction: number | null;
   /** The engine's latest stage, for the bar's label before there's a fraction. */
   stage: string | null;
+  /** Seconds of audio analyzed per second, over the last few seconds; null
+   *  until analysis begins. */
+  rate: number | null;
   /** Why the last run failed, until the next one starts or the track changes. */
   error: string | null;
   analyze: () => void;
@@ -69,6 +73,13 @@ export function useBuzzdetectRun({ project, trackPath, hasResults, onResultsGrew
   const [error, setError] = useState<string | null>(null);
   const runRef = useRef(run);
   runRef.current = run;
+  // What the analysis rate is measured from, for the run going now.
+  const rateSourceRef = useRef<{ chunks: ChunkDone[]; startedAt: number | null }>({ chunks: [], startedAt: null });
+  const [rate, setRate] = useState<number | null>(null);
+  const updateRate = useCallback(() => {
+    const { chunks, startedAt } = rateSourceRef.current;
+    setRate(rollingRate(chunks, Date.now(), startedAt));
+  }, []);
 
   const analyze = useCallback(() => {
     if (problem || !trackPath || !settings || !resultsDir || runRef.current) return;
@@ -91,12 +102,24 @@ export function useBuzzdetectRun({ project, trackPath, hasResults, onResultsGrew
       else readTimer = setTimeout(readResults, wait);
     };
     setError(null);
+    const rateSource = { chunks: [] as ChunkDone[], startedAt: null as number | null };
+    rateSourceRef.current = rateSource;
+    setRate(null);
     setRun({ id: null, track, progress: NO_PROGRESS, stage: null, stopping: false });
     const onEvent = (e: BuzzdetectRunEvent) => {
       if (e.kind === 'progress') {
         const ev = e.event;
         if (ev.event === 'error' && typeof ev.message === 'string') failure ??= ev.message;
-        if (ev.event === 'chunk_done') resultsGrew();
+        if (ev.event === 'stage' && ev.name === 'analyzing') rateSource.startedAt ??= Date.now();
+        if (ev.event === 'chunk_done') {
+          const now = Date.now();
+          const span = Number(ev.chunk_end) - Number(ev.chunk_start);
+          rateSource.startedAt ??= now;
+          if (Number.isFinite(span) && span > 0) rateSource.chunks.push({ at: now, audioS: span });
+          rateSource.chunks = rateSource.chunks.filter(c => c.at > now - RATE_WINDOW_MS);
+          updateRate();
+          resultsGrew();
+        }
         setRun(r => r && {
           ...r,
           progress: foldProgress(r.progress, ev),
@@ -131,7 +154,16 @@ export function useBuzzdetectRun({ project, trackPath, hasResults, onResultsGrew
         setError(String(err));
         addLog(`buzzdetect: ${err}`, 'error');
       });
-  }, [problem, trackPath, settings, resultsDir, mediaRoot, engine.appPath, onResultsGrew, onFinished, addLog]);
+  }, [problem, trackPath, settings, resultsDir, mediaRoot, engine.appPath, onResultsGrew, onFinished, addLog, updateRate]);
+
+  // The rate falls as well as rises, so it is re-measured every second while a
+  // run goes, not only when a chunk lands.
+  const running = !!run;
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(updateRate, 1000);
+    return () => clearInterval(t);
+  }, [running, updateRate]);
 
   const stop = useCallback(() => {
     const r = runRef.current;
@@ -167,6 +199,7 @@ export function useBuzzdetectRun({ project, trackPath, hasResults, onResultsGrew
     stopping: !!current?.stopping,
     fraction: current ? progressFraction(current.progress) : null,
     stage: current?.stopping ? 'stopping' : current?.stage ?? null,
+    rate: current ? rate : null,
     error,
     analyze,
     stop,

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   analysisProblem, defaultAnalysisSettings, engineErrorFromLine, foldProgress, manifestBlocker, manifestConflicts,
-  NO_PROGRESS, parseLockingManifest, progressFraction, settingsFromManifest,
+  NO_PROGRESS, parseLockingManifest, progressFraction, rollingRate, settingsFromManifest,
 } from '../utils/buzzdetectAnalysis';
 
 const model = { name: 'balanced_v1', classes: ['ins_buzz', 'ambient_rain', 'human'], framelengthS: 0.96, description: null };
@@ -95,5 +95,19 @@ describe('engineErrorFromLine', () => {
   });
   it('ignores ordinary output', () => {
     expect(engineErrorFromLine('2026-12-03 17:00:00.000 [INFO] analyzer 0 launching')).toBeNull();
+  });
+});
+
+describe('rollingRate', () => {
+  it('divides the window\'s audio by the window', () => {
+    const chunks = [{ at: 1000, audioS: 100 }, { at: 9000, audioS: 200 }, { at: 12000, audioS: 300 }];
+    expect(rollingRate(chunks, 12000, 0)).toBe(100); // 500 s of audio in the last 5 s
+  });
+  it('uses the time since analysis began while that is shorter', () => {
+    expect(rollingRate([{ at: 2000, audioS: 200 }], 2000, 0)).toBe(100);
+  });
+  it('is zero when nothing finished in the window, and null before analysis', () => {
+    expect(rollingRate([{ at: 1000, audioS: 100 }], 20000, 0)).toBe(0);
+    expect(rollingRate([], 1000, null)).toBeNull();
   });
 });
