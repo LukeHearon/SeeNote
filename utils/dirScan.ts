@@ -54,3 +54,17 @@ export async function scanDirectory(
     if (timer !== null) clearTimeout(timer);
   }
 }
+
+/**
+ * A scan's file list with everything under `folder` swapped for a fresh scan
+ * of just that folder (`found`). Sorted the way the Rust scanner sorts its
+ * results (by lowercased path), so a merged list reads like a full scan's.
+ */
+export function replaceUnderFolder(list: string[], folder: string, found: string[]): string[] {
+  const root = folder.replace(/[/\\]+$/, '');
+  const inside = (p: string) => p.startsWith(root + '/') || p.startsWith(root + '\\');
+  const merged = [...new Set([...list.filter(p => !inside(p)), ...found])];
+  const keyed = merged.map(p => [p.toLowerCase(), p] as const);
+  keyed.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return keyed.map(k => k[1]);
+}

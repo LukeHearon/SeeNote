@@ -305,7 +305,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
     scanning, annotatedTracks, setAnnotatedFiles, buzzdetectTracks,
     allNonMediaFiles, setAllNonMediaFiles,
     runMediaScan, runAnnotationScan, runBuzzdetectScan,
-    handleRefreshFiles, refreshFileTree, rescanAnnotations, rescanBuzzdetect,
+    handleRefreshFiles, refreshFileTree, rescanAnnotations, rescanBuzzdetect, refreshFolder,
   } = useProjectScans({ project, allTracks, setAllMediaFiles, addLog });
 
   // Shared project-switch guard for the debounced persistence effects
@@ -1090,15 +1090,20 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Annotations: the tool set, the find index, the open track's labels, and
-  // which tracks have annotation files.
-  const refreshAnnotations = useCallback(async () => {
+  // What the app holds of annotations, re-read from disk: the tool set, the
+  // find index and the open track's labels. The scan is the caller's.
+  const reloadAnnotationData = useCallback(() => {
     invalidateProjectLabelIndex();
     loadAnnotationTools(project);
     ioGate.requestReload();
     setAnnotationReloadNonce(n => n + 1);
+  }, [project, loadAnnotationTools, ioGate]);
+
+  // Annotations: that, plus which tracks have annotation files.
+  const refreshAnnotations = useCallback(async () => {
+    reloadAnnotationData();
     await rescanAnnotations().catch(err => addLog(`Error refreshing annotations: ${err}`, 'error'));
-  }, [project, loadAnnotationTools, rescanAnnotations, ioGate, addLog]);
+  }, [reloadAnnotationData, rescanAnnotations, addLog]);
 
   const refreshBuzzdetect = useCallback(async () => {
     setBuzzdetectReloadNonce(n => n + 1);
@@ -1118,11 +1123,23 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
     loadAnnotationTools(project);
   }, [reloadNonce, handleRefreshFiles, loadAnnotationTools]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The header's refresh button: everything at once.
+  // The header's refresh button: everything in the folder in view. Inside a
+  // folder only that folder is rescanned (useProjectScans.refreshFolder), since
+  // a full rescan of a large tree on a slow drive can take minutes; at the
+  // root, that is the whole project. Either way the annotation tools, the open
+  // track's labels and its activations are re-read.
   const handleRefreshAll = useCallback(() => {
+    const entered = project.preferences.enteredFolderPath;
+    if (entered && isInsideDir(project.mediaDirectoryAbs, entered)) {
+      reloadAnnotationData();
+      setBuzzdetectReloadNonce(n => n + 1);
+      refreshFolder(entered);
+      return;
+    }
     refreshFileTree().then(() => refreshBuzzdetect());
     refreshAnnotations();
-  }, [refreshFileTree, refreshAnnotations, refreshBuzzdetect]);
+  }, [project.preferences.enteredFolderPath, project.mediaDirectoryAbs, reloadAnnotationData, refreshFolder,
+      refreshFileTree, refreshAnnotations, refreshBuzzdetect]);
 
   const handleProjectSettingsSaved = useCallback(async (updatedSettings: ProjectSettings, updatedPreferences: ProjectPreferences) => {
     const prev = project.settings.mediaDirectory;

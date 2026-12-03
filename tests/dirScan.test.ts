@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { partialUpdateDelayMs } from '../utils/dirScan';
+import { partialUpdateDelayMs, replaceUnderFolder } from '../utils/dirScan';
 import { tracksWithResults, trackIdent } from '../utils/resultPresence';
 
 describe('partialUpdateDelayMs', () => {
@@ -44,5 +44,24 @@ describe('tracksWithResults', () => {
 
   it('ignores files outside the result root', () => {
     expect(tracksWithResults(tracks, '/m', '/ann', ['/elsewhere/s1/a.txt'], ['.txt']).size).toBe(0);
+  });
+});
+
+describe('replaceUnderFolder', () => {
+  it('swaps the folder\'s files for the fresh ones and leaves the rest', () => {
+    const list = ['/m/a/1.wav', '/m/a/sub/2.wav', '/m/b/3.wav'];
+    expect(replaceUnderFolder(list, '/m/a', ['/m/a/4.wav'])).toEqual(['/m/a/4.wav', '/m/b/3.wav']);
+  });
+  it('does not touch a sibling that shares the folder\'s prefix', () => {
+    expect(replaceUnderFolder(['/m/a2/x.wav'], '/m/a/', [])).toEqual(['/m/a2/x.wav']);
+  });
+  it('sorts case-insensitively and drops duplicates', () => {
+    expect(replaceUnderFolder(['/m/B.wav'], '/m/x', ['/m/x/a.wav', '/m/x/a.wav']))
+      .toEqual(['/m/B.wav', '/m/x/a.wav']);
+    expect(replaceUnderFolder(['/m/b.wav'], '/m/x', ['/m/A.wav'])).toEqual(['/m/A.wav', '/m/b.wav']);
+  });
+  it('handles Windows separators', () => {
+    expect(replaceUnderFolder(['C:\\m\\a\\1.wav', 'C:\\m\\b.wav'], 'C:\\m\\a', []))
+      .toEqual(['C:\\m\\b.wav']);
   });
 });

@@ -65,7 +65,7 @@ export const tooltips = {
   get showFileTree() { return getOverride('tooltips.showFileTree') ?? "Show file tree"; },
   get backToRoot() { return getOverride('tooltips.backToRoot') ?? "Back to root"; },
   get upOneFolder() { return getOverride('tooltips.upOneFolder') ?? "Up one folder"; },
-  get refreshAll() { return getOverride('tooltips.refreshAll') ?? "Refresh files, annotation tools, labels, and buzzdetect results"; },
+  get refreshAll() { return getOverride('tooltips.refreshAll') ?? "Refresh files, labels, and buzzdetect results in the folder you're in"; },
   get collapseAll() { return getOverride('tooltips.collapseAll') ?? "Collapse all"; },
   get expandFolders() { return getOverride('tooltips.expandFolders') ?? "Expand all folders"; },
   get expandFiles() { return getOverride('tooltips.expandFiles') ?? "Expand all files"; },

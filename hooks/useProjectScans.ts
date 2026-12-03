@@ -2,12 +2,13 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import type { Project } from '../types';
 import type { DirScan, ScanSpec } from '../utils/tauriCommands';
 import { readScanCache, clearScanCache, setScanPriorityFolder } from '../utils/tauriCommands';
-import { scanDirectory, MEDIA_SCAN, ANNOTATION_SCAN, BUZZDETECT_SCAN, BUZZDETECT_SUFFIXES } from '../utils/dirScan';
+import { scanDirectory, replaceUnderFolder, MEDIA_SCAN, ANNOTATION_SCAN, BUZZDETECT_SCAN, BUZZDETECT_SUFFIXES } from '../utils/dirScan';
 import { tracksWithResults } from '../utils/resultPresence';
 import { isInsideDir, joinPath } from '../utils/projectPaths';
 import { ANNOTATION_FILE_EXT } from '../constants';
 
-type ScanKind = 'media' | 'annotations' | 'buzzdetect';
+// 'folder' is the header refresh's rescan of the folder in view (refreshFolder).
+type ScanKind = 'media' | 'annotations' | 'buzzdetect' | 'folder';
 
 const mergeUnique = (a: string[], b: string[]) => (b.length === 0 ? a : [...new Set([...a, ...b])]);
 
@@ -38,7 +39,7 @@ export function useProjectScans({ project, allTracks, setAllMediaFiles, addLog }
   const [allNonMediaFiles, setAllNonMediaFiles] = useState<string[]>([]);
 
   const [scanning, setScanning] = useState<ReadonlySet<ScanKind>>(() => new Set());
-  const scanTokens = useRef<Record<ScanKind, number>>({ media: 0, annotations: 0, buzzdetect: 0 });
+  const scanTokens = useRef<Record<ScanKind, number>>({ media: 0, annotations: 0, buzzdetect: 0, folder: 0 });
   const runScan = useCallback(async (
     kind: ScanKind,
     root: string,
@@ -224,12 +225,57 @@ export function useProjectScans({ project, allTracks, setAllMediaFiles, addLog }
     await runBuzzdetectScan();
   }, [project.buzzdetectDirectoryAbs, runBuzzdetectScan]);
 
+  // Rescan just one media folder, and its mirrors in the annotation and
+  // buzzdetect directories, merging the results into the full lists. For the
+  // header's refresh while a folder is entered: on a large tree on a slow
+  // drive, a full rescan to pick up one folder's changes can take minutes.
+  // Each folder scan is a subtree scan, so the next full walk reuses its
+  // result rather than reading the folder again. It doesn't take over a full
+  // scan's token, so a full scan still running isn't thrown away.
+  const refreshFolder = useCallback(async (folderAbs: string) => {
+    const mediaRoot = project.mediaDirectoryAbs;
+    if (!isInsideDir(mediaRoot, folderAbs)) return;
+    const rel = folderAbs.substring(mediaRoot.replace(/[/\\]+$/, '').length + 1);
+    const token = ++scanTokens.current.folder;
+    setScanning(prev => new Set(prev).add('folder'));
+    try {
+      const scanOne = (root: string, spec: ScanSpec) =>
+        scanDirectory(root, spec, () => {}, true).catch(err => {
+          // A mirror folder that doesn't exist holds no results: say so, quietly.
+          if (/os error [23]\)/.test(String(err))) return { files: [], others: [] };
+          addLog(`Error rescanning ${root}: ${err}`, 'error');
+          return null;
+        });
+      const annotationDir = joinPath(project.annotationDirectoryAbs, rel);
+      const buzzDir = project.buzzdetectDirectoryAbs ? joinPath(project.buzzdetectDirectoryAbs, rel) : null;
+      const [media, annotations, buzz] = await Promise.all([
+        scanOne(folderAbs, MEDIA_SCAN),
+        scanOne(annotationDir, ANNOTATION_SCAN),
+        buzzDir ? scanOne(buzzDir, BUZZDETECT_SCAN) : Promise.resolve(null),
+      ]);
+      if (annotations) annotationFilesRef.current = replaceUnderFolder(annotationFilesRef.current, annotationDir, annotations.files);
+      if (buzz && buzzDir) buzzdetectFilesRef.current = replaceUnderFolder(buzzdetectFilesRef.current, buzzDir, buzz.files);
+      if (media) {
+        // A new track list re-derives presence itself (the allTracks effect).
+        setAllMediaFiles(replaceUnderFolder(allTracksRef.current, folderAbs, media.files));
+        setAllNonMediaFiles(prev => replaceUnderFolder(prev, folderAbs, media.others));
+      } else {
+        applyPresence(allTracksRef.current);
+      }
+    } finally {
+      if (scanTokens.current.folder === token) {
+        setScanning(prev => { const next = new Set(prev); next.delete('folder'); return next; });
+      }
+    }
+  }, [project.mediaDirectoryAbs, project.annotationDirectoryAbs, project.buzzdetectDirectoryAbs,
+      setAllMediaFiles, applyPresence, addLog]);
+
   return {
     scanning,
     annotatedTracks, setAnnotatedFiles,
     buzzdetectTracks,
     allNonMediaFiles, setAllNonMediaFiles,
     runMediaScan, runAnnotationScan, runBuzzdetectScan,
-    handleRefreshFiles, refreshFileTree, rescanAnnotations, rescanBuzzdetect,
+    handleRefreshFiles, refreshFileTree, rescanAnnotations, rescanBuzzdetect, refreshFolder,
   };
 }
