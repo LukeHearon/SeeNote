@@ -358,6 +358,19 @@ pub async fn start_buzzdetect_run(req: RunRequest, on_event: Channel<RunEvent>) 
     if let Some(models) = user_models_dir_for_child() {
         cmd.env("BUZZDETECT_MODELS_PATH", models);
     }
+    // buzzdetect's CUDA build ships the NVIDIA runtime as loose libraries in
+    // `engine-payload/nvidia`, which onnxruntime loads by bare name, so that
+    // folder has to be on the child's library search path from the start, as
+    // the buzzdetect app does it (its start_analysis).
+    let nvidia = engine.workdir.join("nvidia");
+    if nvidia.is_dir() {
+        let var = if cfg!(windows) { "PATH" } else { "LD_LIBRARY_PATH" };
+        let mut search = vec![nvidia];
+        search.extend(std::env::split_paths(&std::env::var_os(var).unwrap_or_default()));
+        if let Ok(joined) = std::env::join_paths(search) {
+            cmd.env(var, joined);
+        }
+    }
     // Its own process group, so a stop that has to escalate reaches the whole
     // engine and not just a launcher.
     #[cfg(unix)]
