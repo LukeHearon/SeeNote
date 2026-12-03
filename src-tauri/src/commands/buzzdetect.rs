@@ -25,8 +25,9 @@ use super::shared::blocking;
 ///                    the data. This is the grid the rows sit on.
 ///   `frame_length`  how much audio one row DESCRIBES. Not derivable from the
 ///                    CSV at all — it equals the hop only when the model ran
-///                    without overlap — so it comes from the project's
-///                    `frame_length` setting, defaulting to the hop.
+///                    without overlap — so it comes from the results folder's
+///                    `buzzdetect_manifest.json` (`framelength_s`), defaulting
+///                    to the hop when there is no manifest.
 ///
 /// A model run with `framelength 3, framehop 0.96` produces rows 0.96s apart
 /// that each speak for 3s of audio, overlapping their neighbours by 2/3. Only
@@ -71,9 +72,10 @@ fn is_missing_token(cell: &str) -> bool {
 /// are raw logits or whatever the column represents. The frame HOP is inferred
 /// from the spacing of the first few `start` values and the parse fails if
 /// that spacing is inconsistent — we never silently assume a fixed spacing.
-/// `frame_length`, when set (the project's buzzdetect override setting), is
-/// the frame's extent; it does not change the hop, and only stands in for it
-/// when the CSV is too short or too noisy to infer one.
+/// The frame length is read from `buzzdetect_manifest.json` at the top of
+/// `buzzdetect_dir` (see [`manifest_frame_length`]); it is the frame's extent,
+/// does not change the hop, and only stands in for it when the CSV is too
+/// short or too noisy to infer one.
 ///
 /// `trim_activation_prefix` (defaults to `true`) controls whether a leading
 /// `activation_` is stripped from a neuron's display name; the project-level
@@ -83,7 +85,6 @@ fn is_missing_token(cell: &str) -> bool {
 pub async fn read_buzzdetect(
     buzzdetect_dir: String,
     ident: String,
-    frame_length: Option<f32>,
     trim_activation_prefix: Option<bool>,
 ) -> Result<Option<BuzzdetectData>, String> {
     blocking(move || {
@@ -97,6 +98,7 @@ pub async fn read_buzzdetect(
         } else {
             return Ok(None);
         };
+        let frame_length = manifest_frame_length(Path::new(dir));
         parse_buzzdetect_csv(&csv_path, is_partial, frame_length, trim_activation_prefix.unwrap_or(true))
             .map(Some)
     })
@@ -106,11 +108,11 @@ pub async fn read_buzzdetect(
 /// Read one buzzdetect CSV picked by path (single-file mode, which has no
 /// results directory to look an ident up in) and parse it exactly as
 /// [`read_buzzdetect`] would. A `_buzzpart.csv` name is treated as an in-progress
-/// run, so its possibly half-written last line is tolerated.
+/// run, so its possibly half-written last line is tolerated. The manifest is
+/// looked for beside the file, where buzzdetect puts it for a .csv output.
 #[tauri::command]
 pub async fn read_buzzdetect_file(
     path: String,
-    frame_length: Option<f32>,
     trim_activation_prefix: Option<bool>,
 ) -> Result<BuzzdetectData, String> {
     blocking(move || {
@@ -119,10 +121,25 @@ pub async fn read_buzzdetect_file(
             .file_name()
             .map(|n| n.to_string_lossy().ends_with("_buzzpart.csv"))
             .unwrap_or(false);
+        let frame_length = csv_path.parent().and_then(manifest_frame_length);
         parse_buzzdetect_csv(csv_path, is_partial, frame_length, trim_activation_prefix.unwrap_or(true))
     })
     .await
 }
+
+/// The frame length a results folder's `buzzdetect_manifest.json` records
+/// (`framelength_s`, written by every buzzdetect run). None when there is no
+/// manifest, it can't be read, or it predates the key: the reader then takes
+/// the row spacing, which is right for every model that runs without overlap.
+pub fn manifest_frame_length(dir: &Path) -> Option<f32> {
+    let text = std::fs::read_to_string(dir.join(MANIFEST_NAME)).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let len = value.get("framelength_s")?.as_f64()?;
+    (len.is_finite() && len > 0.0).then_some(len as f32)
+}
+
+/// What buzzdetect names the settings record at the top of a results folder.
+pub const MANIFEST_NAME: &str = "buzzdetect_manifest.json";
 
 /// The shared parse behind both readers; see [`read_buzzdetect`] for the CSV contract.
 fn parse_buzzdetect_csv(
@@ -298,7 +315,7 @@ mod tests {
             "t",
             "start,activation_a,activation_b\n0,1.0,2.0\n0.96,,4.0\n1.92,NA,6.0\n",
         );
-        let data = read_buzzdetect(dir.to_string_lossy().to_string(), "t".to_string(), None, None)
+        let data = read_buzzdetect(dir.to_string_lossy().to_string(), "t".to_string(), None)
             .await
             .unwrap()
             .unwrap();
@@ -311,9 +328,35 @@ mod tests {
     async fn a_file_picked_by_path_parses_like_one_found_by_ident() {
         let dir = write_csv("t", "start,activation_a\n0,1.0\n0.96,2.0\n");
         let path = dir.join("t_buzzdetect.csv").to_string_lossy().to_string();
-        let data = read_buzzdetect_file(path, None, None).await.unwrap();
+        let data = read_buzzdetect_file(path, None).await.unwrap();
         assert_eq!(data.neurons, vec!["a"]);
         assert_eq!(data.values[0], vec![Some(1.0), Some(2.0)]);
+    }
+
+    #[tokio::test]
+    async fn frame_length_comes_from_the_manifest_or_else_the_row_spacing() {
+        let dir = write_csv("t", "start,activation_a\n0,1.0\n0.96,2.0\n1.92,3.0\n");
+        let read = || read_buzzdetect(dir.to_string_lossy().to_string(), "t".to_string(), None);
+        let data = read().await.unwrap().unwrap();
+        assert!((data.frame_length - 0.96).abs() < 1e-6);
+
+        fs::write(dir.join(MANIFEST_NAME), r#"{"modelname": "m", "framelength_s": 3.0}"#).unwrap();
+        let data = read().await.unwrap().unwrap();
+        assert_eq!(data.frame_length, 3.0);
+        assert!((data.frame_hop - 0.96).abs() < 1e-6);
+
+        let path = dir.join("t_buzzdetect.csv").to_string_lossy().to_string();
+        assert_eq!(read_buzzdetect_file(path, None).await.unwrap().frame_length, 3.0);
+    }
+
+    #[test]
+    fn an_unusable_manifest_gives_no_frame_length() {
+        let dir = write_csv("t", "start\n0\n");
+        assert_eq!(manifest_frame_length(&dir), None);
+        fs::write(dir.join(MANIFEST_NAME), "not json").unwrap();
+        assert_eq!(manifest_frame_length(&dir), None);
+        fs::write(dir.join(MANIFEST_NAME), r#"{"framelength_s": 0}"#).unwrap();
+        assert_eq!(manifest_frame_length(&dir), None);
     }
 
     #[tokio::test]
@@ -322,7 +365,7 @@ mod tests {
             "t",
             "start,activation_a,label\n0,1.0,quiet\n0.96,2.0,loud\n",
         );
-        let data = read_buzzdetect(dir.to_string_lossy().to_string(), "t".to_string(), None, None)
+        let data = read_buzzdetect(dir.to_string_lossy().to_string(), "t".to_string(), None)
             .await
             .unwrap()
             .unwrap();
@@ -333,7 +376,7 @@ mod tests {
     #[tokio::test]
     async fn arbitrary_column_names_are_read_like_activation_columns() {
         let dir = write_csv("t", "start,spl,loss\n0,55.2,0.3\n0.96,56.1,0.25\n");
-        let data = read_buzzdetect(dir.to_string_lossy().to_string(), "t".to_string(), None, None)
+        let data = read_buzzdetect(dir.to_string_lossy().to_string(), "t".to_string(), None)
             .await
             .unwrap()
             .unwrap();
@@ -343,12 +386,12 @@ mod tests {
     #[tokio::test]
     async fn trim_activation_prefix_can_be_turned_off() {
         let dir = write_csv("t", "start,activation_a\n0,1.0\n0.96,2.0\n");
-        let trimmed = read_buzzdetect(dir.to_string_lossy().to_string(), "t".to_string(), None, Some(true))
+        let trimmed = read_buzzdetect(dir.to_string_lossy().to_string(), "t".to_string(), Some(true))
             .await
             .unwrap()
             .unwrap();
         assert_eq!(trimmed.neurons, vec!["a"]);
-        let untrimmed = read_buzzdetect(dir.to_string_lossy().to_string(), "t".to_string(), None, Some(false))
+        let untrimmed = read_buzzdetect(dir.to_string_lossy().to_string(), "t".to_string(), Some(false))
             .await
             .unwrap()
             .unwrap();

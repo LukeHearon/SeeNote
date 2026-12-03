@@ -347,7 +347,6 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
     dir: project.buzzdetectDirectoryAbs,
     ident,
     file: null,
-    frameLength: project.settings.buzzdetectFrameLength,
     trimActivationPrefix: project.settings.buzzdetectTrimActivationPrefix,
     reloadNonce: buzzdetectReloadNonce,
     addLog,

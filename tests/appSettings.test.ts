@@ -24,13 +24,13 @@ describe('resolveAnnotatorName', () => {
 
 describe('withSingleFileSettings', () => {
   it('merges into the single-file block without touching other settings', () => {
-    const base = { ffmpegPath: '/x', singleFile: { filenameTimeFormat: 'YYMMDD', buzzdetectFrameLength: 0.96 } };
-    const next = withSingleFileSettings(base, { buzzdetectFrameLength: undefined, buzzdetectTrimActivationPrefix: false });
+    const base = { ffmpegPath: '/x', singleFile: { filenameTimeFormat: 'YYMMDD', filenameTimeOffsetSeparator: '_s' } };
+    const next = withSingleFileSettings(base, { filenameTimeOffsetSeparator: undefined, buzzdetectTrimActivationPrefix: false });
     expect(next).toEqual({
       ffmpegPath: '/x',
-      singleFile: { filenameTimeFormat: 'YYMMDD', buzzdetectFrameLength: undefined, buzzdetectTrimActivationPrefix: false },
+      singleFile: { filenameTimeFormat: 'YYMMDD', filenameTimeOffsetSeparator: undefined, buzzdetectTrimActivationPrefix: false },
     });
-    expect(base.singleFile.buzzdetectFrameLength).toBe(0.96);
+    expect(base.singleFile.filenameTimeOffsetSeparator).toBe('_s');
   });
   it('creates the block when absent', () => {
     expect(withSingleFileSettings({}, { filenameTimeFormat: 'YYYY' })).toEqual({ singleFile: { filenameTimeFormat: 'YYYY' } });

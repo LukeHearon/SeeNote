@@ -31,9 +31,7 @@ export default function SingleFileSettingsFields() {
       <div>
         <span className="text-gray-400 text-xs font-medium uppercase tracking-wider">{projectBaseFields.buzzdetectSectionLabel}</span>
         <BuzzdetectReadingFields
-          frameLength={s.buzzdetectFrameLength ?? null}
           trimActivationPrefix={s.buzzdetectTrimActivationPrefix ?? true}
-          onFrameLengthChange={v => set({ buzzdetectFrameLength: v ?? undefined })}
           onTrimActivationPrefixChange={v => set({ buzzdetectTrimActivationPrefix: v })}
         />
       </div>

@@ -210,8 +210,8 @@ const fromRawBuzzdetect = (data: RawBuzzdetectData): BuzzdetectData =>
 
 /**
  * Read `{buzzdetectDir}/{ident}_buzzdetect.csv` and parse it. Resolves to
- * `null` when no file exists for this ident. `frameLength`, when given,
- * overrides auto-detection of the bin width from the CSV's `start` column.
+ * `null` when no file exists for this ident. The frame length comes from the
+ * folder's `buzzdetect_manifest.json`, or else the rows' spacing.
  * `trimActivationPrefix` (default `true`) controls whether a leading
  * `activation_` is stripped from a column's name before it's used as a
  * neuron label.
@@ -223,13 +223,11 @@ const fromRawBuzzdetect = (data: RawBuzzdetectData): BuzzdetectData =>
 export const readBuzzdetect = (
   buzzdetectDir: string,
   ident: string,
-  frameLength?: number,
   trimActivationPrefix?: boolean,
 ): Promise<BuzzdetectData | null> =>
   invoke<RawBuzzdetectData | null>('read_buzzdetect', {
     buzzdetectDir,
     ident,
-    frameLength: frameLength ?? null,
     trimActivationPrefix: trimActivationPrefix ?? true,
   }).then(data => data && fromRawBuzzdetect(data));
 
@@ -239,12 +237,10 @@ export const readBuzzdetect = (
  * rejects rather than resolving `null`. */
 export const readBuzzdetectFile = (
   path: string,
-  frameLength?: number,
   trimActivationPrefix?: boolean,
 ): Promise<BuzzdetectData> =>
   invoke<RawBuzzdetectData>('read_buzzdetect_file', {
     path,
-    frameLength: frameLength ?? null,
     trimActivationPrefix: trimActivationPrefix ?? true,
   }).then(fromRawBuzzdetect);
 

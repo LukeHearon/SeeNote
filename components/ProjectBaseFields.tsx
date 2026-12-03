@@ -36,7 +36,7 @@ export default function ProjectBaseFields({
 }: Props) {
   const {
     name, gradientColors, mediaDir, annotationDir, buzzdetectDir, filenameTimeFormat,
-    filenameTimeOffsetSeparator, outputRoundingDecimals, buzzdetectFrameLength,
+    filenameTimeOffsetSeparator, outputRoundingDecimals,
     buzzdetectTrimActivationPrefix, syncRemoteUrl,
   } = values;
   const onNameInput = (v: string) => onChange({ name: v });
@@ -47,7 +47,6 @@ export default function ProjectBaseFields({
   const onFilenameTimeOffsetSeparatorChange = (v: string) => onChange({ filenameTimeOffsetSeparator: v });
   const onOutputRoundingDecimalsChange = (v: number) => onChange({ outputRoundingDecimals: v });
   const onBuzzdetectDirChange = (v: string) => onChange({ buzzdetectDir: v });
-  const onBuzzdetectFrameLengthChange = (v: number | null) => onChange({ buzzdetectFrameLength: v });
   const onBuzzdetectTrimActivationPrefixChange = (v: boolean) => onChange({ buzzdetectTrimActivationPrefix: v });
   const onSyncRemoteUrlChange = (v: string) => onChange({ syncRemoteUrl: v });
   const nameRef = useRef<HTMLDivElement>(null);
@@ -156,9 +155,7 @@ export default function ProjectBaseFields({
             notExistMessage="Directory does not exist."
           />
           <BuzzdetectReadingFields
-            frameLength={buzzdetectFrameLength}
             trimActivationPrefix={buzzdetectTrimActivationPrefix}
-            onFrameLengthChange={onBuzzdetectFrameLengthChange}
             onTrimActivationPrefixChange={onBuzzdetectTrimActivationPrefixChange}
           />
         </div>

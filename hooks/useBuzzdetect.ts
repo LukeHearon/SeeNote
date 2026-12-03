@@ -165,8 +165,6 @@ export interface BuzzdetectParams {
   dir: string | null;
   ident: string | null;
   file: string | null;
-  /** Override for how much audio each row describes; absent = the row spacing. */
-  frameLength: number | undefined;
   /** Whether a leading `activation_` is stripped from neuron names. Default true. */
   trimActivationPrefix: boolean | undefined;
   // Bumped to force a re-read of the current results from disk (e.g. the
@@ -184,7 +182,7 @@ export interface BuzzdetectParams {
  * transient panel height + loaded data, and the load effect that reads
  * activations from the source above.
  */
-export function useBuzzdetect({ initialUi, dir, ident, file, frameLength, trimActivationPrefix, reloadNonce, addLog, onLoadError }: BuzzdetectParams): BuzzdetectApi {
+export function useBuzzdetect({ initialUi, dir, ident, file, trimActivationPrefix, reloadNonce, addLog, onLoadError }: BuzzdetectParams): BuzzdetectApi {
   // buzzdetect activations panel — UI fields persisted in uiSettings.
   const [buzzdetectEnabled, setBuzzdetectEnabled] = useState(initialUi?.buzzdetectEnabled ?? false);
   const [buzzdetectThresholds, setBuzzdetectThresholds] = useState<Record<string, number | null>>(initialUi?.buzzdetectThresholds ?? {});
@@ -240,9 +238,9 @@ export function useBuzzdetect({ initialUi, dir, ident, file, frameLength, trimAc
   // against the source changing while the read is in flight.
   useEffect(() => {
     const read = file
-      ? () => readBuzzdetectFile(file, frameLength, trimActivationPrefix)
+      ? () => readBuzzdetectFile(file, trimActivationPrefix)
       : dir && ident
-        ? () => readBuzzdetect(dir, ident, frameLength, trimActivationPrefix)
+        ? () => readBuzzdetect(dir, ident, trimActivationPrefix)
         : null;
     if (!read) { setBuzzdetectData(null); return; }
     let cancelled = false;
@@ -256,7 +254,7 @@ export function useBuzzdetect({ initialUi, dir, ident, file, frameLength, trimAc
         onLoadError?.(String(err));
       });
     return () => { cancelled = true; };
-  }, [ident, dir, file, frameLength, trimActivationPrefix, reloadNonce]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ident, dir, file, trimActivationPrefix, reloadNonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const thresholdsRef = useRef(buzzdetectThresholds);
   thresholdsRef.current = buzzdetectThresholds;

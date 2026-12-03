@@ -325,7 +325,6 @@ export interface AppSettings {
 export interface SingleFileSettings {
   filenameTimeFormat?: string;
   filenameTimeOffsetSeparator?: string;
-  buzzdetectFrameLength?: number;
   buzzdetectTrimActivationPrefix?: boolean;
   spectrogramSettings?: SpectrogramSettings;
 }
@@ -350,9 +349,6 @@ export interface ProjectSettings {
   filenameTimeOffsetSeparator?: string;
   /** Optional directory of buzzdetect `{ident}_buzzdetect.csv` files. */
   buzzdetectDirectory?: ProjectPath;
-  /** Frame length in seconds, used as a fallback bin width when it can't be
-   *  inferred from a CSV's `start` column (e.g. fewer than 2 rows). */
-  buzzdetectFrameLength?: number;
   /** Whether a leading `activation_` is stripped from a buzzdetect CSV
    *  column's name before it's shown as a neuron label. Defaults to `true`;
    *  turn off for a project whose arbitrary per-frame columns (SPL, loss, ...)

@@ -16,8 +16,6 @@ export interface ProjectFormValues {
   filenameTimeFormat: string;
   filenameTimeOffsetSeparator: string;
   outputRoundingDecimals: number;
-  /** null = auto-detect from each CSV. */
-  buzzdetectFrameLength: number | null;
   buzzdetectTrimActivationPrefix: boolean;
   syncRemoteUrl: string;
 }
@@ -36,7 +34,6 @@ export function projectFormFromSettings(
     filenameTimeFormat: settings?.filenameTimeFormat ?? '',
     filenameTimeOffsetSeparator: settings?.filenameTimeOffsetSeparator ?? '',
     outputRoundingDecimals: settings?.outputRoundingDecimals ?? DEFAULT_OUTPUT_ROUNDING_DECIMALS,
-    buzzdetectFrameLength: settings?.buzzdetectFrameLength ?? null,
     buzzdetectTrimActivationPrefix: settings?.buzzdetectTrimActivationPrefix ?? true,
     syncRemoteUrl: settings?.gitSync?.remoteUrl ?? '',
   };
@@ -67,7 +64,6 @@ export function settingsFromProjectForm(
     mediaDirectory: inputToProjectPath(projectDir, v.mediaDir),
     annotationDirectory: inputToProjectPath(projectDir, v.annotationDir),
     buzzdetectDirectory: v.buzzdetectDir ? inputToProjectPath(projectDir, v.buzzdetectDir) : undefined,
-    buzzdetectFrameLength: v.buzzdetectFrameLength ?? undefined,
     buzzdetectTrimActivationPrefix: v.buzzdetectTrimActivationPrefix,
     filenameTimeFormat: v.filenameTimeFormat.trim() || undefined,
     filenameTimeOffsetSeparator: v.filenameTimeOffsetSeparator.trim() || undefined,
