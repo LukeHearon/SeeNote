@@ -161,7 +161,9 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
   const saveBesideFile = singleFileSettings.buzzdetectSaveResults ?? true;
   const buzzdetectRunTarget = useMemo(() => {
     const dirOut = saveBesideFile ? dirname(filePath) : buzzdetectTemp;
-    return dirOut ? { dirAudio: dirname(filePath), dirOut, file: basename(filePath) } : null;
+    // No manifest: a file's results beside it mustn't lock the folder to one
+    // set of settings for every other file there.
+    return dirOut ? { dirAudio: dirname(filePath), dirOut, file: basename(filePath), writeManifest: false } : null;
   }, [filePath, saveBesideFile, buzzdetectTemp]);
   const showBuzzdetectResult = useCallback((path: string) => {
     setBuzzdetectFile(path);

@@ -186,8 +186,8 @@ export function progressFraction(p: RunProgress): number | null {
 /** The message a run should show for a line of the engine's output, if the
  * line reports a failure: an engine too old for `--only`, or a logged ERROR. */
 export function engineErrorFromLine(line: string): string | null {
-  if (/unrecognized arguments:.*--only/.test(line)) {
-    return 'This version of buzzdetect cannot analyze a single file. Update buzzdetect to the latest version.';
+  if (/unrecognized arguments:.*--(only|write_manifest)/.test(line)) {
+    return 'This version of buzzdetect is too old to analyze from SeeNote. Update buzzdetect to the latest version.';
   }
   const logged = line.match(/\[ERROR\]\s*(.+)$/);
   if (logged) return logged[1].trim();
@@ -234,6 +234,9 @@ export interface BuzzdetectRunTarget {
   dirAudio: string;
   dirOut: string;
   file: string;
+  /** Check and write `dirOut`'s manifest (default true). Off for a single
+   *  file, whose results shouldn't lock the folder they sit in. */
+  writeManifest?: boolean;
 }
 
 /** The finished and in-progress result files a run on `t` writes. */

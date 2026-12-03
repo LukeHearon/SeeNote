@@ -242,6 +242,14 @@ pub struct RunRequest {
     /// Run at a lower CPU priority.
     #[serde(default)]
     pub low_priority: bool,
+    /// Check and write the output folder's manifest. Off for a single file
+    /// analyzed beside its audio, which shouldn't lock that folder.
+    #[serde(default = "default_true")]
+    pub write_manifest: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// The command line for a run. `--classes_out` takes any number of values, so
@@ -270,8 +278,12 @@ fn run_args(req: &RunRequest) -> Vec<String> {
         req.low_priority.to_string(),
         "--verbosity_print".to_string(),
         "INFO".to_string(),
-        "--classes_out".to_string(),
     ];
+    // Only when off: an engine from before the option still runs the rest.
+    if !req.write_manifest {
+        args.extend(["--write_manifest".to_string(), "false".to_string()]);
+    }
+    args.push("--classes_out".to_string());
     args.extend(req.classes_out.iter().cloned());
     args
 }
@@ -539,6 +551,7 @@ mod tests {
             use_gpu: true,
             fp16: true,
             low_priority: false,
+            write_manifest: false,
         };
         let args = run_args(&req);
         let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
@@ -547,6 +560,7 @@ mod tests {
         assert_eq!(after("--analyzers_gpu"), "1");
         assert_eq!(after("--analyzers_cpu"), "0");
         assert_eq!(after("--low_priority"), "false");
+        assert_eq!(after("--write_manifest"), "false");
         assert_eq!(&args[args.len() - 3..], ["--classes_out", "ins_buzz", "human"]);
     }
 

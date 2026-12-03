@@ -63,9 +63,12 @@ export function useBuzzdetectRun({
 }: Params): BuzzdetectRunApi {
   const engine = useBuzzdetectEngine();
   const [manifestNonce, setManifestNonce] = useState(0);
-  const { manifest, loaded: manifestLoaded } = useBuzzdetectManifest(target?.dirOut ?? null, manifestNonce);
-  // A results folder that already has a manifest dictates the settings, whether
-  // or not they have been saved since: a run there could only use those.
+  // A run that writes no manifest isn't bound by one already in the folder.
+  const manifestDir = target && target.writeManifest !== false ? target.dirOut : null;
+  const { manifest, loaded: manifestLoaded } = useBuzzdetectManifest(manifestDir, manifestNonce);
+  // A results folder that already has a manifest dictates the settings,
+  // silently and whatever was saved: a run there could only use those, and the
+  // folder may since have been re-analyzed with others.
   const settings = useMemo(
     () => (manifest && !manifestBlocker(manifest) ? lockToManifest(chosen, manifest) : chosen),
     [chosen, manifest],
@@ -183,10 +186,14 @@ export function useBuzzdetectRun({
     stopBuzzdetectRun(r.id ?? undefined).catch(() => {});
   }, []);
 
-  // Another track: stop the run (it was for the one being left) and forget
-  // the last run's error, which was about that track too.
+  // Another track: stop the run (it was for the one being left), forget the
+  // last run's error, which was about that track too, and read the manifest
+  // again: the folder may have been re-analyzed outside SeeNote meanwhile (a
+  // new model, run with the buzzdetect app), and its settings are the ones to
+  // follow.
   useEffect(() => {
     setError(null);
+    setManifestNonce(n => n + 1);
     const r = runRef.current;
     if (r && r.track !== trackPath) stop();
   }, [trackPath, stop]);

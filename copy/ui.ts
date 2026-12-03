@@ -260,7 +260,7 @@ export const buzzdetectSettings = {
   get locked() { return getOverride('ui.buzzdetectSettings.locked') ?? "Locked to match the results already in the buzzdetect directory. buzzdetect won't add results with different settings to a folder."; },
   get noDirectory() { return getOverride('ui.buzzdetectSettings.noDirectory') ?? "Set a Results Directory above to analyze tracks from SeeNote."; },
   get saveResultsLabel() { return getOverride('ui.buzzdetectSettings.saveResultsLabel') ?? "Save results beside the file"; },
-  get saveResultsHint() { return getOverride('ui.buzzdetectSettings.saveResultsHint') ?? "Write {name}_buzzdetect.csv next to the audio file, where SeeNote finds it next time; buzzdetect also leaves its manifest and a log there. Off: results go to a temporary folder."; },
+  get saveResultsHint() { return getOverride('ui.buzzdetectSettings.saveResultsHint') ?? "Write {name}_buzzdetect.csv next to the audio file, where SeeNote finds it next time; buzzdetect also leaves a log there. Off: results go to a temporary folder."; },
   get autoAnalyzeLabel() { return getOverride('ui.buzzdetectSettings.autoAnalyzeLabel') ?? "Auto-analyze"; },
   get autoAnalyzeHint() { return getOverride('ui.buzzdetectSettings.autoAnalyzeHint') ?? "Analyze each track as it opens, if it has no finished results yet. Your own preference; not shared with collaborators."; },
 };
