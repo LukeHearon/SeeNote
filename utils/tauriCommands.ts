@@ -660,6 +660,10 @@ export const buzzdetectEngineInfo = (appPath: string): Promise<{
 export const buzzdetectDefaultAppPath = (): Promise<string | null> =>
   invoke('buzzdetect_default_app_path');
 
+/** A temporary results folder for analyzing `path` without saving beside it. */
+export const buzzdetectTempDir = (path: string): Promise<string> =>
+  invoke('buzzdetect_temp_dir', { path });
+
 /** What a run reports: the engine's progress events, its other output, and
  * finally its exit. */
 export type BuzzdetectRunEvent =

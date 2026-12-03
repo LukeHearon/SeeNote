@@ -129,9 +129,9 @@ export function analysisProblem(
 ): string | null {
   const blocker = manifestBlocker(manifest);
   if (blocker) return blocker;
-  if (!s || !s.modelname) return 'Choose a model under Project Settings → buzzdetect.';
+  if (!s || !s.modelname) return 'Choose a model in the buzzdetect analysis settings.';
   const model = models.find(m => m.name === s.modelname);
-  if (!model) return `The buzzdetect install has no model named ${s.modelname}.`;
+  if (!model) return `The buzzdetect app has no model named ${s.modelname}. Import it in buzzdetect's Models window.`;
   if (s.classesOut.length === 0) return 'Choose at least one class to output.';
   const unknown = s.classesOut.filter(c => !model.classes.includes(c));
   if (unknown.length) return `${s.modelname} has no class named ${unknown.join(', ')}.`;
@@ -225,4 +225,19 @@ export function rollingRate(chunks: ChunkDone[], now: number, startedAt: number 
   const from = now - RATE_WINDOW_MS;
   const audio = chunks.reduce((sum, c) => (c.at > from && c.at <= now ? sum + c.audioS : sum), 0);
   return audio / (span / 1000);
+}
+
+/** Where a run reads and writes: the engine walks `dirAudio` for just `file`
+ *  (relative to it) and writes `{file without extension}_buzzdetect.csv`, with
+ *  its manifest, into `dirOut`. */
+export interface BuzzdetectRunTarget {
+  dirAudio: string;
+  dirOut: string;
+  file: string;
+}
+
+/** The finished and in-progress result files a run on `t` writes. */
+export function runResultPaths(t: BuzzdetectRunTarget): { complete: string; partial: string } {
+  const base = `${t.dirOut.replace(/[/\\]+$/, '')}/${t.file.replace(/\.[^./\\]*$/, '')}`;
+  return { complete: `${base}_buzzdetect.csv`, partial: `${base}_buzzpart.csv` };
 }

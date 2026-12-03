@@ -169,6 +169,7 @@ pub fn run() {
             commands::buzzdetect::read_buzzdetect_file,
             commands::buzzdetect_engine::buzzdetect_engine_info,
             commands::buzzdetect_engine::buzzdetect_default_app_path,
+            commands::buzzdetect_engine::buzzdetect_temp_dir,
             commands::buzzdetect_engine::start_buzzdetect_run,
             commands::buzzdetect_engine::stop_buzzdetect_run,
             commands::annotation_tools::list_annotation_tools,

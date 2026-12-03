@@ -334,6 +334,11 @@ export interface SingleFileSettings {
   filenameTimeOffsetSeparator?: string;
   buzzdetectTrimActivationPrefix?: boolean;
   spectrogramSettings?: SpectrogramSettings;
+  /** How a file opened on its own is analyzed with buzzdetect. */
+  buzzdetectAnalysis?: BuzzdetectAnalysisSettings;
+  /** Keep an analysis's results beside the audio file (`{name}_buzzdetect.csv`)
+   *  rather than in a temporary folder. Default true. */
+  buzzdetectSaveResults?: boolean;
 }
 
 export interface ProjectSettings {

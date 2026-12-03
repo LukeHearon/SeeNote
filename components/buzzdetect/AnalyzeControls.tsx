@@ -15,6 +15,8 @@ interface Props {
   run: BuzzdetectRunApi;
   /** What the panel shows for this track: nothing, a partial file, or results. */
   results: 'none' | 'partial' | 'complete';
+  /** Opens the settings where the analysis settings are chosen. */
+  onOpenSettings: () => void;
 }
 
 /**
@@ -27,7 +29,7 @@ interface Props {
  * - with no results, Analyze this file under the panel's "no activations";
  * - why the last run failed.
  */
-export default function AnalyzeControls({ run, results }: Props) {
+export default function AnalyzeControls({ run, results, onOpenSettings }: Props) {
   if (run.running) {
     const pct = run.fraction === null ? null : Math.round(run.fraction * 100);
     return (
@@ -77,6 +79,21 @@ export default function AnalyzeControls({ run, results }: Props) {
       ? <span className="text-slate-500 text-xs max-w-md text-center">{run.problem}</span>
       : null;
 
+  // Nothing to offer until there are settings to analyze with: say so, and
+  // link straight to them, rather than a disabled button.
+  if (results === 'none' && run.needsSettings && !run.error) {
+    return (
+      <div data-buzz-ui className="absolute inset-x-0 top-1/2 mt-4 pointer-events-auto flex justify-center">
+        <span className="text-slate-400 text-xs">
+          {copy.needsSettingsBefore}
+          <button type="button" onClick={onOpenSettings} className="text-amber-400 hover:text-amber-300 underline underline-offset-2">
+            {copy.needsSettingsLink}
+          </button>
+          {copy.needsSettingsAfter}
+        </span>
+      </div>
+    );
+  }
   if (results === 'none') {
     return (
       <div data-buzz-ui className="absolute inset-x-0 top-1/2 mt-4 pointer-events-auto flex flex-col items-center gap-1.5">

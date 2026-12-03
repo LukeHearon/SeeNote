@@ -6,6 +6,7 @@ import { detectFfmpeg, openFileDialog, setFfmpegPath as pushFfmpegPath } from '.
 import type { DateTimeFormat } from '../utils/datetimeDisplay';
 import DateTimeFormatField from './DateTimeFormatField';
 import AnnotatorNameField from './AnnotatorNameField';
+import BuzzdetectAppField from './buzzdetect/BuzzdetectAppField';
 
 interface Props {
   /** Values an open project stored before these settings went app-wide —
@@ -104,6 +105,8 @@ export default function ApplicationSettingsFields({ legacyDateTimeFormat, legacy
           <p className="text-xs text-gray-500 mt-1">{projectSettingsModal.ffmpegPathDetected}</p>
         )}
       </div>
+
+      <BuzzdetectAppField />
     </>
   );
 }

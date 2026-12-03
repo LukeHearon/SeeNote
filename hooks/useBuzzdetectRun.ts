@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Project } from '../types';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { BuzzdetectAnalysisSettings } from '../types';
 import { startBuzzdetectRun, stopBuzzdetectRun, type BuzzdetectRunEvent } from '../utils/tauriCommands';
 import {
-  analysisProblem, engineErrorFromLine, foldProgress, NO_PROGRESS, progressFraction, rollingRate,
-  RATE_WINDOW_MS, type ChunkDone, type RunProgress,
+  analysisProblem, engineErrorFromLine, lockToManifest, manifestBlocker, foldProgress, NO_PROGRESS, progressFraction, rollingRate,
+  RATE_WINDOW_MS, runResultPaths, type BuzzdetectRunTarget, type ChunkDone, type RunProgress,
 } from '../utils/buzzdetectAnalysis';
-import { isInsideDir } from '../utils/projectPaths';
 import { useBuzzdetectEngine, useBuzzdetectManifest } from './useBuzzdetectEngine';
 
 export interface BuzzdetectRunApi {
   /** Why the open track can't be analyzed now, or null if it can. */
   problem: string | null;
+  /** No analysis settings chosen yet (no model): the first thing to fix. */
+  needsSettings: boolean;
   running: boolean;
   stopping: boolean;
   /** 0–1 once the engine has opened the file; null before. */
@@ -27,45 +28,54 @@ export interface BuzzdetectRunApi {
 }
 
 interface Params {
-  project: Project;
-  /** The open track, absolute. */
+  settings: BuzzdetectAnalysisSettings | undefined;
+  /** What to analyze; null when there's nothing that can be, for `targetProblem`'s reason. */
+  target: BuzzdetectRunTarget | null;
+  targetProblem: string;
+  /** The open track, absolute: a run is for it, and stops when it changes. */
   trackPath: string | null;
+  autoAnalyze: boolean;
   /** Whether the open track has finished results. A partial file doesn't
    *  count: auto-analysis resumes it. */
   hasResults: boolean;
-  /** Told, at most once a second, that a run has written more results, so the
-   *  panel can show them as they come. */
-  onResultsGrew: () => void;
+  /** Told, at most once a second, that a run has written more results (to the
+   *  partial file named), so the panel can show them as they come. */
+  onResultsGrew: (partialPath: string) => void;
   /** Told when a run finished and wrote the track's results, with the result's path. */
   onFinished: (resultPath: string) => void;
   addLog: (msg: string, type?: 'info' | 'error') => void;
 }
 
-/**
- * Analyze the open track with the project's buzzdetect settings: on request,
- * or as each track opens when auto-analysis is on and it has no results yet.
- * One run at a time, and only for the open track: opening another track stops
- * the run, which keeps its partial results for the next one to resume from.
- */
 /** How often, at most, a running analysis's results are re-read. A fast
  *  machine can finish dozens of chunks a second. */
 const RESULTS_READ_INTERVAL_MS = 1000;
 
-export function useBuzzdetectRun({ project, trackPath, hasResults, onResultsGrew, onFinished, addLog }: Params): BuzzdetectRunApi {
+/**
+ * Analyze the open track with buzzdetect: on request, or as each track opens
+ * when auto-analysis is on and it has no results yet. One run at a time, and
+ * only for the open track: opening another track stops the run, which keeps
+ * its partial results for the next one to resume from. Used by a project
+ * (results in its Results Directory) and by single-file mode (beside the file
+ * or in a temporary folder).
+ */
+export function useBuzzdetectRun({
+  settings: chosen, target, targetProblem, trackPath, autoAnalyze, hasResults, onResultsGrew, onFinished, addLog,
+}: Params): BuzzdetectRunApi {
   const engine = useBuzzdetectEngine();
   const [manifestNonce, setManifestNonce] = useState(0);
-  const resultsDir = project.buzzdetectDirectoryAbs ?? null;
-  const { manifest, loaded: manifestLoaded } = useBuzzdetectManifest(resultsDir, manifestNonce);
-  const settings = project.settings.buzzdetectAnalysis;
-  const autoAnalyze = project.preferences.buzzdetectAutoAnalyze ?? false;
+  const { manifest, loaded: manifestLoaded } = useBuzzdetectManifest(target?.dirOut ?? null, manifestNonce);
+  // A results folder that already has a manifest dictates the settings, whether
+  // or not they have been saved since: a run there could only use those.
+  const settings = useMemo(
+    () => (manifest && !manifestBlocker(manifest) ? lockToManifest(chosen, manifest) : chosen),
+    [chosen, manifest],
+  );
 
-  const mediaRoot = project.mediaDirectoryAbs;
   const problem =
-    !resultsDir ? 'Set a Results Directory under Project Settings → buzzdetect.'
-    : !engine.appPath ? 'Choose the buzzdetect app under Project Settings → buzzdetect.'
+    !target ? targetProblem
+    : !engine.appPath ? 'Set the buzzdetect app in Application Settings.'
     : engine.error ?? (engine.loading || !manifestLoaded ? 'Checking buzzdetect…' : null)
-      ?? analysisProblem(settings, engine.models, manifest, engine.gpu)
-      ?? (trackPath && isInsideDir(mediaRoot, trackPath) ? null : 'Open a track to analyze it.');
+      ?? analysisProblem(settings, engine.models, manifest, engine.gpu);
 
   const [run, setRun] = useState<{
     id: number | null; track: string; progress: RunProgress; stage: string | null; stopping: boolean;
@@ -82,9 +92,9 @@ export function useBuzzdetectRun({ project, trackPath, hasResults, onResultsGrew
   }, []);
 
   const analyze = useCallback(() => {
-    if (problem || !trackPath || !settings || !resultsDir || runRef.current) return;
+    if (problem || !trackPath || !settings || !target || runRef.current) return;
     const track = trackPath;
-    const file = track.substring(mediaRoot.replace(/[/\\]+$/, '').length + 1);
+    const paths = runResultPaths(target);
     let failure: string | null = null;
     // Results re-read at most once per RESULTS_READ_INTERVAL_MS: now if the
     // last read was long enough ago, else once when the interval is up.
@@ -93,8 +103,9 @@ export function useBuzzdetectRun({ project, trackPath, hasResults, onResultsGrew
     const readResults = () => {
       readTimer = null;
       lastRead = Date.now();
-      onResultsGrew();
+      onResultsGrew(paths.partial);
     };
+    let wroteAny = false;
     const resultsGrew = () => {
       if (readTimer) return;
       const wait = lastRead + RESULTS_READ_INTERVAL_MS - Date.now();
@@ -118,6 +129,7 @@ export function useBuzzdetectRun({ project, trackPath, hasResults, onResultsGrew
           if (Number.isFinite(span) && span > 0) rateSource.chunks.push({ at: now, audioS: span });
           rateSource.chunks = rateSource.chunks.filter(c => c.at > now - RATE_WINDOW_MS);
           updateRate();
+          wroteAny = true;
           resultsGrew();
         }
         setRun(r => r && {
@@ -133,10 +145,9 @@ export function useBuzzdetectRun({ project, trackPath, hasResults, onResultsGrew
         // Whatever it wrote, the folder may have a manifest now.
         setManifestNonce(n => n + 1);
         // Stopped: show everything it wrote before stopping.
-        if (e.stopped) { onResultsGrew(); return; }
+        if (e.stopped) { if (wroteAny) onResultsGrew(paths.partial); return; }
         if (e.code === 0 && !failure) {
-          const stem = file.replace(/\.[^./\\]*$/, '');
-          onFinished(`${resultsDir.replace(/[/\\]+$/, '')}/${stem}_buzzdetect.csv`);
+          onFinished(paths.complete);
           return;
         }
         const message = failure ?? `buzzdetect stopped unexpectedly (exit code ${e.code ?? 'unknown'}).`;
@@ -145,7 +156,7 @@ export function useBuzzdetectRun({ project, trackPath, hasResults, onResultsGrew
       }
     };
     startBuzzdetectRun(
-      { appPath: engine.appPath, ...settings, dirAudio: mediaRoot, dirOut: resultsDir, file },
+      { appPath: engine.appPath, ...settings, ...target },
       onEvent,
     )
       .then(id => setRun(r => (r && r.track === track ? { ...r, id } : r)))
@@ -154,7 +165,7 @@ export function useBuzzdetectRun({ project, trackPath, hasResults, onResultsGrew
         setError(String(err));
         addLog(`buzzdetect: ${err}`, 'error');
       });
-  }, [problem, trackPath, settings, resultsDir, mediaRoot, engine.appPath, onResultsGrew, onFinished, addLog, updateRate]);
+  }, [problem, trackPath, settings, target, engine.appPath, onResultsGrew, onFinished, addLog, updateRate]);
 
   // The rate falls as well as rises, so it is re-measured every second while a
   // run goes, not only when a chunk lands.
@@ -195,6 +206,7 @@ export function useBuzzdetectRun({ project, trackPath, hasResults, onResultsGrew
   const current = run && run.track === trackPath ? run : null;
   return {
     problem,
+    needsSettings: !settings?.modelname,
     running: !!current,
     stopping: !!current?.stopping,
     fraction: current ? progressFraction(current.progress) : null,

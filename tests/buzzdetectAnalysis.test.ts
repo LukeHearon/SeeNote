@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   analysisProblem, defaultAnalysisSettings, engineErrorFromLine, foldProgress, manifestBlocker, manifestConflicts,
-  NO_PROGRESS, parseLockingManifest, progressFraction, lockToManifest, rollingRate, runDtype,
+  NO_PROGRESS, parseLockingManifest, progressFraction, lockToManifest, rollingRate, runDtype, runResultPaths,
 } from '../utils/buzzdetectAnalysis';
 
 const model = { name: 'balanced_v1', classes: ['ins_buzz', 'ambient_rain', 'human'], framelengthS: 0.96, description: null, hasFp16: true };
@@ -127,5 +127,14 @@ describe('rollingRate', () => {
   it('is zero when nothing finished in the window, and null before analysis', () => {
     expect(rollingRate([{ at: 1000, audioS: 100 }], 20000, 0)).toBe(0);
     expect(rollingRate([], 1000, null)).toBeNull();
+  });
+});
+
+describe('runResultPaths', () => {
+  it('names the results after the file, under the output folder', () => {
+    expect(runResultPaths({ dirAudio: '/m', dirOut: '/out/', file: 'site A/rec.2.wav' })).toEqual({
+      complete: '/out/site A/rec.2_buzzdetect.csv',
+      partial: '/out/site A/rec.2_buzzpart.csv',
+    });
   });
 });

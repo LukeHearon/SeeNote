@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { Activity, ArrowLeft, Bug, HelpCircle, Settings, X } from 'lucide-react';
 import { resolveVideoElementUrl } from './utils/videoUrl';
 import Spectrogram, { SpectrogramHandle } from './components/Spectrogram';
@@ -17,7 +17,13 @@ import TooltipLayer from './components/TooltipLayer';
 import { Selection, SpectrogramSettings, VideoMode } from './types';
 import { DEFAULT_SPECTROGRAM_SETTINGS, DEFAULT_ZOOM_SEC, DEFAULT_SPLIT_RATIO, DEFAULT_LEFT_PANEL_WIDTH, SIDEBAR_SECTION_NEURONS, isVideoFile } from './constants';
 import { basename } from './utils/helpers';
-import { openFileDialog } from './utils/tauriCommands';
+import { buzzdetectTempDir, checkFileExists, openFileDialog } from './utils/tauriCommands';
+import { dirname } from './utils/projectPaths';
+import { useBuzzdetectRun } from './hooks/useBuzzdetectRun';
+import { runResultPaths } from './utils/buzzdetectAnalysis';
+import { useBuzzdetectEngine } from './hooks/useBuzzdetectEngine';
+import AnalyzeControls from './components/buzzdetect/AnalyzeControls';
+import ConfirmDialog from './components/ConfirmDialog';
 import { showHelpPage } from './utils/helpChannel';
 import { createViewportStore } from './utils/viewportStore';
 import { useActivationStack, escapeUnwindBinding } from './hooks/useActivationStack';
@@ -143,9 +149,48 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
     subsetGrainRef, subsetSourceRangesRef, selectionToSource, selectAllSpanAt,
   } = subset;
 
+  // Analyzing this file with buzzdetect: the engine walks the file's own folder
+  // for just it, and writes beside it or, with saving off, into a temporary
+  // folder of its own. Results stream into the panel as they're made.
+  const [buzzdetectTemp, setBuzzdetectTemp] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    buzzdetectTempDir(filePath).then(d => { if (!cancelled) setBuzzdetectTemp(d); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [filePath]);
+  const saveBesideFile = singleFileSettings.buzzdetectSaveResults ?? true;
+  const buzzdetectRunTarget = useMemo(() => {
+    const dirOut = saveBesideFile ? dirname(filePath) : buzzdetectTemp;
+    return dirOut ? { dirAudio: dirname(filePath), dirOut, file: basename(filePath) } : null;
+  }, [filePath, saveBesideFile, buzzdetectTemp]);
+  const showBuzzdetectResult = useCallback((path: string) => {
+    setBuzzdetectFile(path);
+    setBuzzdetectReloadNonce(n => n + 1);
+  }, []);
+  const buzzdetectResults: 'none' | 'partial' | 'complete' =
+    !buzzdetect.buzzdetectData ? 'none' : buzzdetect.buzzdetectData.partial ? 'partial' : 'complete';
+  const buzzdetectRun = useBuzzdetectRun({
+    settings: singleFileSettings.buzzdetectAnalysis,
+    target: buzzdetectRunTarget,
+    targetProblem: singleFileWindow.buzzdetectPreparing,
+    trackPath: filePath,
+    autoAnalyze: false,
+    hasResults: buzzdetectResults === 'complete',
+    onResultsGrew: showBuzzdetectResult,
+    onFinished: showBuzzdetectResult,
+    addLog,
+  });
+  const [buzzdetectChoiceOpen, setBuzzdetectChoiceOpen] = useState(false);
+  const handleAnalyzeBuzzdetect = useCallback(() => {
+    setBuzzdetectChoiceOpen(false);
+    setBuzzdetectEnabled(true);
+    buzzdetectRun.analyze();
+  }, [buzzdetectRun, setBuzzdetectEnabled]);
+
   // Pick a CSV and load it. Every import opens the panel, including a replace:
   // an import that leaves nothing visible reads as a failure.
   const handleImportBuzzdetect = useCallback(async () => {
+    setBuzzdetectChoiceOpen(false);
     const path = await openFileDialog(buzzdetectFile ?? filePath, [
       { name: singleFileWindow.importBuzzdetectFilter, extensions: ['csv'] },
     ]);
@@ -162,20 +207,31 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
     setBuzzdetectSubsetEnabled(false);
   }, [setBuzzdetectSubsetEnabled]);
 
-  // Reopen the CSV this file was last viewed with — unless one was picked by
-  // hand while the lookup was out.
+  // Reopen the CSV this file was last viewed with, or else find one where an
+  // analysis would have put it: beside the file, or in its temporary folder,
+  // finished before partial. Unless one was picked by hand meanwhile.
   useEffect(() => {
+    if (!buzzdetectTemp) return;
     let cancelled = false;
-    loadRememberedBuzzdetectFile()
-      .then(path => {
-        if (cancelled || !path) return;
-        setBuzzdetectFile(cur => cur ?? path);
-        setBuzzdetectEnabled(true);
-      })
-      .catch(() => {});
+    const found = async () => {
+      const remembered = await loadRememberedBuzzdetectFile().catch(() => null);
+      if (remembered) return remembered;
+      const file = basename(filePath);
+      const beside = runResultPaths({ dirAudio: dirname(filePath), dirOut: dirname(filePath), file });
+      const temp = runResultPaths({ dirAudio: dirname(filePath), dirOut: buzzdetectTemp, file });
+      for (const path of [beside.complete, temp.complete, beside.partial, temp.partial]) {
+        if (await checkFileExists(path).catch(() => false)) return path;
+      }
+      return null;
+    };
+    found().then(path => {
+      if (cancelled || !path) return;
+      setBuzzdetectFile(cur => cur ?? path);
+      setBuzzdetectEnabled(true);
+    });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [buzzdetectTemp]);
   // Remember every change after the first render's null, including a removal
   // or a failed load (which clears the file).
   const buzzdetectFileMountedRef = useRef(false);
@@ -434,7 +490,7 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
               file in, so it's picked by hand. Once loaded the same button replaces it. */}
           <div className="flex items-center flex-none min-w-0">
             <button
-              onClick={handleImportBuzzdetect}
+              onClick={() => setBuzzdetectChoiceOpen(true)}
               className={`flex items-center gap-1.5 px-2 py-1.5 rounded transition-colors min-w-0 ${buzzdetectFile ? 'bg-slate-700 text-[#e65161]' : 'text-slate-400 hover:bg-slate-700 hover:text-white'}`}
               data-tooltip={buzzdetectFile ? tooltips.replaceBuzzdetect : tooltips.importBuzzdetect}
             >
@@ -485,6 +541,17 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
         <ProjectSettingsModal initialTab="singleFile" onClose={() => setShowAppSettings(false)} />
       )}
 
+      {buzzdetectChoiceOpen && (
+        <BuzzdetectChoiceDialog
+          problem={buzzdetectRun.needsSettings ? singleFileWindow.buzzdetectChoiceNeedsSettings : buzzdetectRun.problem}
+          running={buzzdetectRun.running}
+          onOpenExisting={handleImportBuzzdetect}
+          onAnalyze={handleAnalyzeBuzzdetect}
+          onOpenSettings={() => { setBuzzdetectChoiceOpen(false); setShowAppSettings(true); }}
+          onClose={() => setBuzzdetectChoiceOpen(false)}
+        />
+      )}
+
       {buzzdetectError && (
         <MessageDialog
           title={singleFileWindow.importBuzzdetectErrorTitle}
@@ -497,7 +564,7 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
       <div className="flex-1 flex min-h-0 relative overflow-hidden">
         {/* Left: the neuron palette, alone, once results are loaded. It's a stack
             of one so it takes the same collapse/sizing as AnnotationWindow's. */}
-        {buzzdetectFile !== null && (
+        {(buzzdetectFile !== null || buzzdetectRun.running) && (
           <div
             className="flex-none bg-slate-900 border-r border-slate-700 flex flex-col h-full relative"
             style={{ width: leftPanelWidth }}
@@ -634,7 +701,7 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
                 onListenExample={() => {}}
               />
           }
-          buzzdetect={buzzdetectFile !== null && buzzdetectEnabled ? {
+          buzzdetect={(buzzdetectFile !== null || buzzdetectRun.running) && buzzdetectEnabled ? {
             settingsOpen: buzzdetect.buzzdetectSettingsOpen,
             onToggleSettings: () => buzzdetect.setBuzzdetectSettingsOpen(v => !v),
             settings: <BuzzdetectSettingsBlock buzzdetect={buzzdetect} subset={subset} />,
@@ -654,6 +721,7 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
                 onSelectionChange={handleSelectionChange}
                 onBoundAnnotationChange={setBoundAnnotationId}
                 onSeek={seek}
+                analysis={<AnalyzeControls run={buzzdetectRun} results={buzzdetectResults} onOpenSettings={() => setShowAppSettings(true)} />}
               />
             ),
           } : null}
@@ -672,5 +740,40 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
       <TooltipLayer />
       <HelpHighlightHost />
     </div>
+  );
+}
+
+/**
+ * What the header's buzzdetect button offers: open a results CSV, or analyze
+ * this file with the buzzdetect app (only once one is set up in Application
+ * Settings). An analysis that can't run yet says why, with a way to the
+ * settings that fix it.
+ */
+function BuzzdetectChoiceDialog({ problem, running, onOpenExisting, onAnalyze, onOpenSettings, onClose }: {
+  problem: string | null;
+  running: boolean;
+  onOpenExisting: () => void;
+  onAnalyze: () => void;
+  onOpenSettings: () => void;
+  onClose: () => void;
+}) {
+  const engine = useBuzzdetectEngine();
+  const canOffer = !!engine.appPath && !engine.error;
+  return (
+    <ConfirmDialog
+      title={singleFileWindow.buzzdetectChoiceTitle}
+      message={canOffer ? (running ? singleFileWindow.buzzdetectChoiceRunning : problem ?? singleFileWindow.buzzdetectChoiceMessage)
+        : singleFileWindow.buzzdetectChoiceNoApp}
+      onDismiss={onClose}
+      actions={[
+        { label: singleFileWindow.buzzdetectChoiceCancel, onClick: onClose },
+        ...(canOffer && problem ? [{ label: singleFileWindow.buzzdetectChoiceSettings, onClick: onOpenSettings }] : []),
+        { label: singleFileWindow.buzzdetectChoiceOpen, onClick: onOpenExisting },
+        ...(canOffer ? [{
+          label: singleFileWindow.buzzdetectChoiceAnalyze, onClick: onAnalyze, tone: 'primary' as const,
+          disabled: !!problem || running,
+        }] : []),
+      ]}
+    />
   );
 }

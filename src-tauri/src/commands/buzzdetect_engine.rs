@@ -200,6 +200,24 @@ pub fn buzzdetect_default_app_path(app: tauri::AppHandle) -> Option<String> {
         .map(|p| p.to_string_lossy().to_string())
 }
 
+/// A temporary results folder for analyzing `path` without saving beside it
+/// (single-file mode): one per file, in the app's cache, created if needed.
+/// Kept between runs, so a stopped analysis resumes; the OS may clear it.
+#[tauri::command]
+pub fn buzzdetect_temp_dir(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut h);
+    let dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join("buzzdetect")
+        .join(format!("{:016x}", h.finish()));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.to_string_lossy().to_string())
+}
+
 /// One analysis: a single file, by its path under the media root.
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]

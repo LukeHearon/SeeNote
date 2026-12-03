@@ -5,6 +5,8 @@ import { updateAppSettings, useAppSettings } from '../hooks/useAppSettings';
 import { withSingleFileSettings } from '../utils/appSettings';
 import FilenameTimeFields from './FilenameTimeFields';
 import BuzzdetectReadingFields from './BuzzdetectReadingFields';
+import BuzzdetectAnalysisFields from './buzzdetect/BuzzdetectAnalysisFields';
+import { buzzdetectSettings } from '../copy/ui';
 
 /**
  * Single-file mode's reading settings — the same fields a project carries in
@@ -35,6 +37,25 @@ export default function SingleFileSettingsFields() {
           onTrimActivationPrefixChange={v => set({ buzzdetectTrimActivationPrefix: v })}
         />
       </div>
+
+      <BuzzdetectAnalysisFields
+        analysis={s.buzzdetectAnalysis ?? null}
+        onChange={a => set({ buzzdetectAnalysis: a ?? undefined })}
+        locked={null}
+      >
+        <label className="flex items-start gap-2 cursor-pointer select-none border-t border-gray-700/70 pt-3">
+          <input
+            type="checkbox"
+            checked={s.buzzdetectSaveResults ?? true}
+            onChange={e => set({ buzzdetectSaveResults: e.target.checked })}
+            className="mt-0.5 accent-blue-500"
+          />
+          <span>
+            <span className="block text-sm text-gray-200">{buzzdetectSettings.saveResultsLabel}</span>
+            <span className="block text-xs text-gray-500 mt-0.5">{buzzdetectSettings.saveResultsHint}</span>
+          </span>
+        </label>
+      </BuzzdetectAnalysisFields>
     </>
   );
 }

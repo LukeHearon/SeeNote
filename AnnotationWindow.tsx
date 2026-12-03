@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import Spectrogram, { SpectrogramHandle } from './components/Spectrogram';
 import FileTree from './components/FileTree';
-import ProjectSettingsModal from './components/ProjectSettingsModal';
+import ProjectSettingsModal, { type SettingsTab } from './components/ProjectSettingsModal';
 import { HelpHighlightHost } from './components/HelpHighlightHost';
 import { Annotation, LoadedAnnotations, SpectrogramSettings, Project, ProjectSettings, ProjectPreferences, Selection, VideoMode } from './types';
 import { DEFAULT_ZOOM_SEC, DEFAULT_SPECTROGRAM_SETTINGS, DEFAULT_UI_SETTINGS, DEFAULT_LEFT_PANEL_WIDTH, DEFAULT_FIND_PANEL_WIDTH, DEFAULT_SPLIT_RATIO, SIDEBAR_SECTION_FILES, SIDEBAR_SECTION_LABELS, SIDEBAR_SECTION_NEURONS, sidebarSectionsFromUiSettings, isSupportedMediaFile, isVideoFile, migrateVideoMode } from './constants';
@@ -111,6 +111,8 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
 
   // Project settings modal
   const [showProjectSettings, setShowProjectSettings] = useState(false);
+  // Which tab the settings open at; the buzzdetect panel opens its own.
+  const [projectSettingsTab, setProjectSettingsTab] = useState<SettingsTab | undefined>(undefined);
   const [showToolSettings, setShowToolSettings] = useState(false);
   // Add-tool entry in the Labels palette: when the typed name matches no tool,
   // this holds it and opens the create modal, pre-targeted at the next free
@@ -364,8 +366,20 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
   }, [addBuzzdetectResult, reloadBuzzdetectResults]);
   const buzzdetectResults: 'none' | 'partial' | 'complete' =
     !buzzdetect.buzzdetectData ? 'none' : buzzdetect.buzzdetectData.partial ? 'partial' : 'complete';
+  // The open track, by its path under the media root, into the Results Directory.
+  const buzzdetectRunTarget = useMemo(() => {
+    const dirOut = project.buzzdetectDirectoryAbs;
+    const root = project.mediaDirectoryAbs;
+    if (!dirOut || !trackPath || !isInsideDir(root, trackPath)) return null;
+    return { dirAudio: root, dirOut, file: trackPath.substring(root.replace(/[/\\]+$/, '').length + 1) };
+  }, [project.buzzdetectDirectoryAbs, project.mediaDirectoryAbs, trackPath]);
   const buzzdetectRun = useBuzzdetectRun({
-    project,
+    settings: project.settings.buzzdetectAnalysis,
+    target: buzzdetectRunTarget,
+    targetProblem: project.buzzdetectDirectoryAbs
+      ? annotationWindow.buzzdetectOpenTrack
+      : annotationWindow.buzzdetectNoResultsDir,
+    autoAnalyze: project.preferences.buzzdetectAutoAnalyze ?? false,
     trackPath,
     hasResults: !!trackPath && buzzdetectTracks.has(trackPath) && buzzdetectResults !== 'partial',
     onResultsGrew: reloadBuzzdetectResults,
@@ -1490,7 +1504,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
         nameGradientColors={project.settings.nameGradientColors}
         onClose={onClose}
         onRefreshAll={handleRefreshAll}
-        onOpenProjectSettings={() => setShowProjectSettings(true)}
+        onOpenProjectSettings={() => { setProjectSettingsTab(undefined); setShowProjectSettings(true); }}
         onOpenDebug={() => setShowDebug(true)}
         sync={project.settings.gitSync
           ? { remoteUrl: project.settings.gitSync.remoteUrl, syncing, hasLocalChanges, hasRemoteChanges, onSync: handleSync }
@@ -1836,7 +1850,11 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
                  onSelectionChange={handleSelectionChange}
                  onBoundAnnotationChange={setBoundAnnotationId}
                  onSeek={seek}
-                 analysis={<AnalyzeControls run={buzzdetectRun} results={buzzdetectResults} />}
+                 analysis={<AnalyzeControls
+                   run={buzzdetectRun}
+                   results={buzzdetectResults}
+                   onOpenSettings={() => { setProjectSettingsTab('buzzdetect'); setShowProjectSettings(true); }}
+                 />}
                />
             ),
           } : null}
@@ -1877,6 +1895,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
       {showProjectSettings && (
         <ProjectSettingsModal
           project={project}
+          initialTab={projectSettingsTab}
           onSave={handleProjectSettingsSaved}
           onClose={() => setShowProjectSettings(false)}
         />

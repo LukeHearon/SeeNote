@@ -232,11 +232,12 @@ export const projectBaseFields = {
 
 export const buzzdetectSettings = {
   get analysisHeading() { return getOverride('ui.buzzdetectSettings.analysisHeading') ?? "Analysis settings"; },
-  get analysisIntro() { return getOverride('ui.buzzdetectSettings.analysisIntro') ?? "SeeNote can run buzzdetect on the track you're viewing, using an installed copy of the buzzdetect app. Results go to the Results Directory above."; },
+  get analysisIntro() { return getOverride('ui.buzzdetectSettings.analysisIntro') ?? "How SeeNote runs buzzdetect on the track you're viewing, using the buzzdetect app set in Application Settings."; },
   get appLabel() { return getOverride('ui.buzzdetectSettings.appLabel') ?? "buzzdetect app"; },
   get appPlaceholder() { return getOverride('ui.buzzdetectSettings.appPlaceholder') ?? "path to buzzdetect.app, its install folder, or a clone of the repository"; },
   get appAutoDetected() { return getOverride('ui.buzzdetectSettings.appAutoDetected') ?? "found automatically"; },
-  get appHint() { return getOverride('ui.buzzdetectSettings.appHint') ?? "Applies to every project on this computer."; },
+  get appHint() { return getOverride('ui.buzzdetectSettings.appHint') ?? "Used to analyze tracks, in every project and in single-file mode."; },
+  get appInApplicationSettings() { return getOverride('ui.buzzdetectSettings.appInApplicationSettings') ?? "Set the buzzdetect app in Application Settings."; },
   get appChecking() { return getOverride('ui.buzzdetectSettings.appChecking') ?? "Checking…"; },
   get browse() { return getOverride('ui.buzzdetectSettings.browse') ?? "Browse"; },
   get modelLabel() { return getOverride('ui.buzzdetectSettings.modelLabel') ?? "Model"; },
@@ -258,6 +259,8 @@ export const buzzdetectSettings = {
   get lowPriorityHint() { return getOverride('ui.buzzdetectSettings.lowPriorityHint') ?? "Run the analysis at a lower CPU priority, so SeeNote and other programs stay responsive. Slower when the computer is busy."; },
   get locked() { return getOverride('ui.buzzdetectSettings.locked') ?? "Locked to match the results already in the buzzdetect directory. buzzdetect won't add results with different settings to a folder."; },
   get noDirectory() { return getOverride('ui.buzzdetectSettings.noDirectory') ?? "Set a Results Directory above to analyze tracks from SeeNote."; },
+  get saveResultsLabel() { return getOverride('ui.buzzdetectSettings.saveResultsLabel') ?? "Save results beside the file"; },
+  get saveResultsHint() { return getOverride('ui.buzzdetectSettings.saveResultsHint') ?? "Write {name}_buzzdetect.csv next to the audio file, where SeeNote finds it next time; buzzdetect also leaves its manifest and a log there. Off: results go to a temporary folder."; },
   get autoAnalyzeLabel() { return getOverride('ui.buzzdetectSettings.autoAnalyzeLabel') ?? "Auto-analyze"; },
   get autoAnalyzeHint() { return getOverride('ui.buzzdetectSettings.autoAnalyzeHint') ?? "Analyze each track as it opens, if it has no finished results yet. Your own preference; not shared with collaborators."; },
 };
@@ -452,6 +455,9 @@ export const buzzdetectPanel = {
   get analyzing() { return getOverride('ui.buzzdetectPanel.analyzing') ?? "Analyzing"; },
   get stopAnalysisTooltip() { return getOverride('ui.buzzdetectPanel.stopAnalysisTooltip') ?? "Stop. What's done so far is kept, and the next run picks up from there."; },
   get rateTooltip() { return getOverride('ui.buzzdetectPanel.rateTooltip') ?? "Analysis speed: seconds of audio analyzed per second, over the last 5 seconds"; },
+  get needsSettingsBefore() { return getOverride('ui.buzzdetectPanel.needsSettingsBefore') ?? "To analyze this file, first choose your "; },
+  get needsSettingsLink() { return getOverride('ui.buzzdetectPanel.needsSettingsLink') ?? "analysis settings"; },
+  get needsSettingsAfter() { return getOverride('ui.buzzdetectPanel.needsSettingsAfter') ?? "."; },
   get partialResults() { return getOverride('ui.buzzdetectPanel.partialResults') ?? "Analysis not finished"; },
   get finishAnalysisButton() { return getOverride('ui.buzzdetectPanel.finishAnalysisButton') ?? "Finish analyzing"; },
 };
@@ -564,6 +570,8 @@ export const projectOpening = {
 };
 
 export const annotationWindow = {
+  get buzzdetectOpenTrack() { return getOverride('ui.annotationWindow.buzzdetectOpenTrack') ?? "Open a track to analyze it."; },
+  get buzzdetectNoResultsDir() { return getOverride('ui.annotationWindow.buzzdetectNoResultsDir') ?? "Set a Results Directory under Project Settings → buzzdetect."; },
   // Sync menu
   get commitLabel() { return getOverride('ui.annotationWindow.commitLabel') ?? "Commit message"; },
   get commitPlaceholder() { return getOverride('ui.annotationWindow.commitPlaceholder') ?? "Update annotations"; },
@@ -625,6 +633,16 @@ export const popouts = {
 };
 
 export const singleFileWindow = {
+  get buzzdetectPreparing() { return getOverride('ui.singleFileWindow.buzzdetectPreparing') ?? "Preparing…"; },
+  get buzzdetectChoiceTitle() { return getOverride('ui.singleFileWindow.buzzdetectChoiceTitle') ?? "buzzdetect results"; },
+  get buzzdetectChoiceMessage() { return getOverride('ui.singleFileWindow.buzzdetectChoiceMessage') ?? "Open a results CSV you already have, or analyze this file now with the buzzdetect app."; },
+  get buzzdetectChoiceRunning() { return getOverride('ui.singleFileWindow.buzzdetectChoiceRunning') ?? "This file is being analyzed. Its progress is in the buzzdetect panel."; },
+  get buzzdetectChoiceNoApp() { return getOverride('ui.singleFileWindow.buzzdetectChoiceNoApp') ?? "Open a results CSV you already have. To analyze files from SeeNote, set the buzzdetect app in Application Settings."; },
+  get buzzdetectChoiceCancel() { return getOverride('ui.singleFileWindow.buzzdetectChoiceCancel') ?? "Cancel"; },
+  get buzzdetectChoiceNeedsSettings() { return getOverride('ui.singleFileWindow.buzzdetectChoiceNeedsSettings') ?? "To analyze this file, first choose your analysis settings."; },
+  get buzzdetectChoiceSettings() { return getOverride('ui.singleFileWindow.buzzdetectChoiceSettings') ?? "Settings…"; },
+  get buzzdetectChoiceOpen() { return getOverride('ui.singleFileWindow.buzzdetectChoiceOpen') ?? "Open existing results…"; },
+  get buzzdetectChoiceAnalyze() { return getOverride('ui.singleFileWindow.buzzdetectChoiceAnalyze') ?? "Analyze"; },
   get importBuzzdetectLabel() { return getOverride('ui.singleFileWindow.importBuzzdetectLabel') ?? "buzzdetect"; },
   get importBuzzdetectFilter() { return getOverride('ui.singleFileWindow.importBuzzdetectFilter') ?? "buzzdetect results"; },
   get importBuzzdetectErrorTitle() { return getOverride('ui.singleFileWindow.importBuzzdetectErrorTitle') ?? "Could not import buzzdetect results"; },

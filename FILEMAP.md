@@ -42,6 +42,8 @@ Quick reference for agents. One phrase per file.
 - `components/buzzdetect/BuzzdetectViews.tsx` — neuron palette and activations panel wired to useBuzzdetect + useSubsetTimeline; used by both windows
 - `components/buzzdetect/stripPainter.ts` — canvas painter for the buzzdetect panel's strip
 - `components/buzzdetect/AnalyzeControls.tsx` — the panel's Analyze this file button, Auto-analyze checkbox and run progress bar
+- `components/buzzdetect/BuzzdetectAnalysisFields.tsx` — the Analysis settings block (model, classes, gain, GPU, precision, priority); shared by the project's buzzdetect tab and the Single File settings
+- `components/buzzdetect/BuzzdetectAppField.tsx` — the buzzdetect app path, in Application Settings
 - `components/BuzzdetectSettingsFields.tsx` — the buzzdetect settings tab (results directory, and the Analysis settings block locked to the folder's manifest); used by Project Settings and Create Project
 - `components/spectrogram/canvasPainters.ts` / `overlayPainter.ts` — spectrogram gutter/ticks/joins and overlay drawing, shared with ExampleSpectrogram
 - `components/ConfirmDialog.tsx` — titled dialog with a message and a row of actions; MessageDialog and the delete/import/relink prompts build on it
