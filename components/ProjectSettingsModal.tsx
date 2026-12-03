@@ -43,6 +43,9 @@ export default function ProjectSettingsModal({ project, onSave, onClose, initial
   const [autoPullRemoteChanges, setAutoPullRemoteChanges] = useState(
     project?.preferences.autoPullRemoteChanges ?? DEFAULT_AUTO_PULL_REMOTE_CHANGES,
   );
+  const [buzzdetectAutoAnalyze, setBuzzdetectAutoAnalyze] = useState(
+    project?.preferences.buzzdetectAutoAnalyze ?? false,
+  );
   // Track the original URL so we can delete the old keyring entry if the user changes it.
   const initialRemoteUrlRef = React.useRef(project?.settings.gitSync?.remoteUrl ?? '');
 
@@ -144,6 +147,7 @@ export default function ProjectSettingsModal({ project, onSave, onClose, initial
         ? { authorName: project.preferences.gitSyncUser?.authorName, ...tokenFields }
         : undefined,
       autoPullRemoteChanges,
+      buzzdetectAutoAnalyze,
     };
     pendingRef.current = { settings, preferences };
 
@@ -310,7 +314,13 @@ export default function ProjectSettingsModal({ project, onSave, onClose, initial
 
           {project && activeTab === 'buzzdetect' && (
             <>
-              <BuzzdetectSettingsFields projectDir={project.projectDir} values={form} onChange={setForm} />
+              <BuzzdetectSettingsFields
+                projectDir={project.projectDir}
+                values={form}
+                onChange={setForm}
+                autoAnalyze={buzzdetectAutoAnalyze}
+                onAutoAnalyzeChange={setBuzzdetectAutoAnalyze}
+              />
               {error && <p className="text-red-400 text-sm whitespace-pre-wrap">{error}</p>}
             </>
           )}

@@ -355,19 +355,20 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
     addLog,
   });
   // Running buzzdetect on the open track (Analyze this file, auto-analysis).
-  // A finished run's results are counted and loaded straight away.
+  // Results are re-read as the run writes them, and a finished run's results
+  // are counted at once.
+  const reloadBuzzdetectResults = useCallback(() => setBuzzdetectReloadNonce(n => n + 1), []);
   const handleBuzzdetectRunFinished = useCallback((resultPath: string) => {
     addBuzzdetectResult(resultPath);
-    setBuzzdetectReloadNonce(n => n + 1);
-  }, [addBuzzdetectResult]);
-  const setBuzzdetectAutoAnalyze = useCallback((on: boolean) => {
-    updateProjectPreferences(project.id, { buzzdetectAutoAnalyze: on });
-  }, [project.id, updateProjectPreferences]);
+    reloadBuzzdetectResults();
+  }, [addBuzzdetectResult, reloadBuzzdetectResults]);
+  const buzzdetectResults: 'none' | 'partial' | 'complete' =
+    !buzzdetect.buzzdetectData ? 'none' : buzzdetect.buzzdetectData.partial ? 'partial' : 'complete';
   const buzzdetectRun = useBuzzdetectRun({
     project,
     trackPath,
-    hasResults: !!trackPath && buzzdetectTracks.has(trackPath),
-    setAutoAnalyze: setBuzzdetectAutoAnalyze,
+    hasResults: !!trackPath && buzzdetectTracks.has(trackPath) && buzzdetectResults !== 'partial',
+    onResultsGrew: reloadBuzzdetectResults,
     onFinished: handleBuzzdetectRunFinished,
     addLog,
   });
@@ -1835,7 +1836,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
                  onSelectionChange={handleSelectionChange}
                  onBoundAnnotationChange={setBoundAnnotationId}
                  onSeek={seek}
-                 analysis={<AnalyzeControls run={buzzdetectRun} hasData={!!buzzdetect.buzzdetectData} />}
+                 analysis={<AnalyzeControls run={buzzdetectRun} results={buzzdetectResults} />}
                />
             ),
           } : null}

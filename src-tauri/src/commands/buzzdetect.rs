@@ -35,6 +35,9 @@ use super::shared::blocking;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BuzzdetectData {
+    /// Read from a `_buzzpart.csv`: a run that hasn't finished, or is still
+    /// going, so the rows cover only part of the file.
+    pub partial: bool,
     pub frame_length: f32,
     pub frame_hop: f32,
     pub neurons: Vec<String>,
@@ -241,6 +244,17 @@ fn parse_buzzdetect_csv(
         }
     }
 
+    // buzzdetect writes a partial file a chunk at a time and only sorts it when
+    // the run finishes, so a resumed run can leave its rows out of order.
+    if starts.windows(2).any(|w| w[1] < w[0]) {
+        let mut order: Vec<usize> = (0..starts.len()).collect();
+        order.sort_by(|&a, &b| starts[a].total_cmp(&starts[b]));
+        starts = order.iter().map(|&i| starts[i]).collect();
+        for col in kept_values.iter_mut() {
+            *col = order.iter().map(|&i| col[i]).collect();
+        }
+    }
+
     // The hop is always what the rows say it is. A configured frame length is
     // the user asserting how much audio a row covers, which the CSV cannot
     // show — so it never overrides the hop, and only stands in for it when
@@ -252,6 +266,7 @@ fn parse_buzzdetect_csv(
     };
 
     Ok(BuzzdetectData {
+        partial: is_partial,
         frame_length: frame_length.unwrap_or(hop),
         frame_hop: hop,
         neurons: kept_neurons,
@@ -347,6 +362,19 @@ mod tests {
 
         let path = dir.join("t_buzzdetect.csv").to_string_lossy().to_string();
         assert_eq!(read_buzzdetect_file(path, None).await.unwrap().frame_length, 3.0);
+    }
+
+    #[tokio::test]
+    async fn a_partial_file_is_flagged_and_its_rows_sorted() {
+        let dir = write_csv("done", "start,activation_a\n0,1.0\n0.96,2.0\n");
+        let done = read_buzzdetect(dir.to_string_lossy().to_string(), "done".to_string(), None).await.unwrap().unwrap();
+        assert!(!done.partial);
+
+        fs::write(dir.join("part_buzzpart.csv"), "start,activation_a\n1.92,3.0\n0,1.0\n0.96,2.0\n2.8").unwrap();
+        let part = read_buzzdetect(dir.to_string_lossy().to_string(), "part".to_string(), None).await.unwrap().unwrap();
+        assert!(part.partial);
+        assert_eq!(part.starts, vec![0.0, 0.96, 1.92]);
+        assert_eq!(part.values[0], vec![Some(1.0), Some(2.0), Some(3.0)]);
     }
 
     #[test]

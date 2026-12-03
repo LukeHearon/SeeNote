@@ -18,8 +18,6 @@ export interface BuzzdetectRunApi {
   stage: string | null;
   /** Why the last run failed, until the next one starts or the track changes. */
   error: string | null;
-  autoAnalyze: boolean;
-  setAutoAnalyze: (on: boolean) => void;
   analyze: () => void;
   stop: () => void;
 }
@@ -28,9 +26,12 @@ interface Params {
   project: Project;
   /** The open track, absolute. */
   trackPath: string | null;
-  /** Whether the open track already has results (complete or partial). */
+  /** Whether the open track has finished results. A partial file doesn't
+   *  count: auto-analysis resumes it. */
   hasResults: boolean;
-  setAutoAnalyze: (on: boolean) => void;
+  /** Told, at most once a second, that a run has written more results, so the
+   *  panel can show them as they come. */
+  onResultsGrew: () => void;
   /** Told when a run finished and wrote the track's results, with the result's path. */
   onFinished: (resultPath: string) => void;
   addLog: (msg: string, type?: 'info' | 'error') => void;
@@ -42,7 +43,11 @@ interface Params {
  * One run at a time, and only for the open track: opening another track stops
  * the run, which keeps its partial results for the next one to resume from.
  */
-export function useBuzzdetectRun({ project, trackPath, hasResults, setAutoAnalyze, onFinished, addLog }: Params): BuzzdetectRunApi {
+/** How often, at most, a running analysis's results are re-read. A fast
+ *  machine can finish dozens of chunks a second. */
+const RESULTS_READ_INTERVAL_MS = 1000;
+
+export function useBuzzdetectRun({ project, trackPath, hasResults, onResultsGrew, onFinished, addLog }: Params): BuzzdetectRunApi {
   const engine = useBuzzdetectEngine();
   const [manifestNonce, setManifestNonce] = useState(0);
   const resultsDir = project.buzzdetectDirectoryAbs ?? null;
@@ -52,7 +57,7 @@ export function useBuzzdetectRun({ project, trackPath, hasResults, setAutoAnalyz
 
   const mediaRoot = project.mediaDirectoryAbs;
   const problem =
-    !resultsDir ? 'Set a buzzdetect directory under Project Settings → buzzdetect.'
+    !resultsDir ? 'Set a Results Directory under Project Settings → buzzdetect.'
     : !engine.appPath ? 'Choose the buzzdetect app under Project Settings → buzzdetect.'
     : engine.error ?? (engine.loading || !manifestLoaded ? 'Checking buzzdetect…' : null)
       ?? analysisProblem(settings, engine.models, manifest)
@@ -70,12 +75,28 @@ export function useBuzzdetectRun({ project, trackPath, hasResults, setAutoAnalyz
     const track = trackPath;
     const file = track.substring(mediaRoot.replace(/[/\\]+$/, '').length + 1);
     let failure: string | null = null;
+    // Results re-read at most once per RESULTS_READ_INTERVAL_MS: now if the
+    // last read was long enough ago, else once when the interval is up.
+    let lastRead = 0;
+    let readTimer: ReturnType<typeof setTimeout> | null = null;
+    const readResults = () => {
+      readTimer = null;
+      lastRead = Date.now();
+      onResultsGrew();
+    };
+    const resultsGrew = () => {
+      if (readTimer) return;
+      const wait = lastRead + RESULTS_READ_INTERVAL_MS - Date.now();
+      if (wait <= 0) readResults();
+      else readTimer = setTimeout(readResults, wait);
+    };
     setError(null);
     setRun({ id: null, track, progress: NO_PROGRESS, stage: null, stopping: false });
     const onEvent = (e: BuzzdetectRunEvent) => {
       if (e.kind === 'progress') {
         const ev = e.event;
         if (ev.event === 'error' && typeof ev.message === 'string') failure ??= ev.message;
+        if (ev.event === 'chunk_done') resultsGrew();
         setRun(r => r && {
           ...r,
           progress: foldProgress(r.progress, ev),
@@ -84,10 +105,12 @@ export function useBuzzdetectRun({ project, trackPath, hasResults, setAutoAnalyz
       } else if (e.kind === 'log') {
         failure ??= engineErrorFromLine(e.line);
       } else {
+        if (readTimer) clearTimeout(readTimer);
         setRun(null);
         // Whatever it wrote, the folder may have a manifest now.
         setManifestNonce(n => n + 1);
-        if (e.stopped) return;
+        // Stopped: show everything it wrote before stopping.
+        if (e.stopped) { onResultsGrew(); return; }
         if (e.code === 0 && !failure) {
           const stem = file.replace(/\.[^./\\]*$/, '');
           onFinished(`${resultsDir.replace(/[/\\]+$/, '')}/${stem}_buzzdetect.csv`);
@@ -108,7 +131,7 @@ export function useBuzzdetectRun({ project, trackPath, hasResults, setAutoAnalyz
         setError(String(err));
         addLog(`buzzdetect: ${err}`, 'error');
       });
-  }, [problem, trackPath, settings, resultsDir, mediaRoot, engine.appPath, onFinished, addLog]);
+  }, [problem, trackPath, settings, resultsDir, mediaRoot, engine.appPath, onResultsGrew, onFinished, addLog]);
 
   const stop = useCallback(() => {
     const r = runRef.current;
@@ -145,8 +168,6 @@ export function useBuzzdetectRun({ project, trackPath, hasResults, setAutoAnalyz
     fraction: current ? progressFraction(current.progress) : null,
     stage: current?.stopping ? 'stopping' : current?.stage ?? null,
     error,
-    autoAnalyze,
-    setAutoAnalyze,
     analyze,
     stop,
   };

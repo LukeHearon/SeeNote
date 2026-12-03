@@ -218,7 +218,7 @@ export const projectBaseFields = {
   get filenameTimeOffsetLabel() { return getOverride('ui.projectBaseFields.filenameTimeOffsetLabel') ?? "Offset Separator"; },
   get filenameTimeOffsetHelp() { return getOverride('ui.projectBaseFields.filenameTimeOffsetHelp') ?? "If set, the digits between this text and the extension are added as seconds (e.g. \"_s\" reads 52860 from \"..._s52860.mp3\")."; },
   get filenameTimeOffsetPlaceholder() { return getOverride('ui.projectBaseFields.filenameTimeOffsetPlaceholder') ?? "(optional) e.g. _s"; },
-  get buzzdetectLabel() { return getOverride('ui.projectBaseFields.buzzdetectLabel') ?? "buzzdetect"; },
+  get buzzdetectLabel() { return getOverride('ui.projectBaseFields.buzzdetectLabel') ?? "Results"; },
   get buzzdetectPlaceholder() { return getOverride('ui.projectBaseFields.buzzdetectPlaceholder') ?? "(optional) directory of {ident}_buzzdetect.csv"; },
   get buzzdetectSectionLabel() { return getOverride('ui.projectBaseFields.buzzdetectSectionLabel') ?? "buzzdetect"; },
   get buzzdetectTrimPrefixLabel() { return getOverride('ui.projectBaseFields.buzzdetectTrimPrefixLabel') ?? "Trim \"activation_\" from column names"; },
@@ -231,9 +231,8 @@ export const projectBaseFields = {
 };
 
 export const buzzdetectSettings = {
-  get readingHeading() { return getOverride('ui.buzzdetectSettings.readingHeading') ?? "Results"; },
   get analysisHeading() { return getOverride('ui.buzzdetectSettings.analysisHeading') ?? "Analysis settings"; },
-  get analysisIntro() { return getOverride('ui.buzzdetectSettings.analysisIntro') ?? "SeeNote can run buzzdetect on the track you're viewing, using an installed copy of the buzzdetect app. Results go to the buzzdetect directory above."; },
+  get analysisIntro() { return getOverride('ui.buzzdetectSettings.analysisIntro') ?? "SeeNote can run buzzdetect on the track you're viewing, using an installed copy of the buzzdetect app. Results go to the Results Directory above."; },
   get appLabel() { return getOverride('ui.buzzdetectSettings.appLabel') ?? "buzzdetect app"; },
   get appPlaceholder() { return getOverride('ui.buzzdetectSettings.appPlaceholder') ?? "path to buzzdetect.app, its install folder, or a clone of the repository"; },
   get appAutoDetected() { return getOverride('ui.buzzdetectSettings.appAutoDetected') ?? "found automatically"; },
@@ -250,7 +249,9 @@ export const buzzdetectSettings = {
   get fullQualityLabel() { return getOverride('ui.buzzdetectSettings.fullQualityLabel') ?? "Full quality decoding"; },
   get fullQualityHint() { return getOverride('ui.buzzdetectSettings.fullQualityHint') ?? "Resample at soxr's HQ setting instead of the faster default. Results differ slightly."; },
   get locked() { return getOverride('ui.buzzdetectSettings.locked') ?? "Locked to match the results already in the buzzdetect directory. buzzdetect won't add results with different settings to a folder."; },
-  get noDirectory() { return getOverride('ui.buzzdetectSettings.noDirectory') ?? "Set a buzzdetect directory above to analyze tracks from SeeNote."; },
+  get noDirectory() { return getOverride('ui.buzzdetectSettings.noDirectory') ?? "Set a Results Directory above to analyze tracks from SeeNote."; },
+  get autoAnalyzeLabel() { return getOverride('ui.buzzdetectSettings.autoAnalyzeLabel') ?? "Auto-analyze"; },
+  get autoAnalyzeHint() { return getOverride('ui.buzzdetectSettings.autoAnalyzeHint') ?? "Analyze each track as it opens, if it has no finished results yet. Your own preference; not shared with collaborators."; },
 };
 
 export const directoryField = {
@@ -442,8 +443,8 @@ export const buzzdetectPanel = {
   get analyzeTooltip() { return getOverride('ui.buzzdetectPanel.analyzeTooltip') ?? "Run buzzdetect on this track with the project's analysis settings"; },
   get analyzing() { return getOverride('ui.buzzdetectPanel.analyzing') ?? "Analyzing"; },
   get stopAnalysisTooltip() { return getOverride('ui.buzzdetectPanel.stopAnalysisTooltip') ?? "Stop. What's done so far is kept, and the next run picks up from there."; },
-  get autoAnalyzeLabel() { return getOverride('ui.buzzdetectPanel.autoAnalyzeLabel') ?? "Auto-analyze"; },
-  get autoAnalyzeTooltip() { return getOverride('ui.buzzdetectPanel.autoAnalyzeTooltip') ?? "Analyze each track as it opens, if it has no buzzdetect results yet"; },
+  get partialResults() { return getOverride('ui.buzzdetectPanel.partialResults') ?? "Analysis not finished"; },
+  get finishAnalysisButton() { return getOverride('ui.buzzdetectPanel.finishAnalysisButton') ?? "Finish analyzing"; },
 };
 
 export const debugConsole = {

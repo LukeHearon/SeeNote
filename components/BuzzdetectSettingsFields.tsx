@@ -16,6 +16,9 @@ interface Props {
   projectDir: string;
   values: ProjectFormValues;
   onChange: (patch: Partial<ProjectFormValues>) => void;
+  /** The user's auto-analysis preference, where there's a project to keep it in. */
+  autoAnalyze?: boolean;
+  onAutoAnalyzeChange?: (on: boolean) => void;
 }
 
 /**
@@ -25,7 +28,7 @@ interface Props {
  * buzzdetect refuses to add results with different settings to that folder.
  * Shared by Project Settings (its buzzdetect tab) and Create Project.
  */
-export default function BuzzdetectSettingsFields({ projectDir, values, onChange }: Props) {
+export default function BuzzdetectSettingsFields({ projectDir, values, onChange, autoAnalyze, onAutoAnalyzeChange }: Props) {
   const app = useAppSettings();
   // The app path is app-wide and saved as it's committed, apart from the
   // project form. `draft` is what's in the box while it's being edited.
@@ -71,7 +74,6 @@ export default function BuzzdetectSettingsFields({ projectDir, values, onChange 
   return (
     <>
       <div>
-        <h3 className="text-gray-300 text-sm font-medium mb-2">{copy.readingHeading}</h3>
         <DirectoryField
           label={projectBaseFields.buzzdetectLabel}
           projectDir={projectDir}
@@ -209,6 +211,21 @@ export default function BuzzdetectSettingsFields({ projectDir, values, onChange 
               </span>
             </label>
           </>
+        )}
+
+        {onAutoAnalyzeChange && (
+          <label className="flex items-start gap-2 cursor-pointer select-none border-t border-gray-700/70 pt-3">
+            <input
+              type="checkbox"
+              checked={!!autoAnalyze}
+              onChange={e => onAutoAnalyzeChange(e.target.checked)}
+              className="mt-0.5 accent-blue-500"
+            />
+            <span>
+              <span className="block text-sm text-gray-200">{copy.autoAnalyzeLabel}</span>
+              <span className="block text-xs text-gray-500 mt-0.5">{copy.autoAnalyzeHint}</span>
+            </span>
+          </label>
         )}
       </div>
     </>

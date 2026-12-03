@@ -260,6 +260,8 @@ export type BuzzdetectSeriesMode = 'activation' | 'detectionRate';
  * breaking, and bucket averages exclude it rather than counting it as 0.
  */
 export interface BuzzdetectData {
+  /** From a `_buzzpart.csv`: an analysis not yet finished, covering part of the file. */
+  partial?: boolean;
   frameLength: number;
   frameHop: number;
   neurons: string[];

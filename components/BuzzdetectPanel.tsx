@@ -1103,9 +1103,7 @@ export default function BuzzdetectPanel({
           )}
 
           {analysis && (
-            <div data-buzz-ui className={`absolute z-20 flex justify-center ${data ? 'top-1 left-1/2 -translate-x-1/2' : 'inset-x-0 top-1/2 mt-4'}`}>
-              {analysis}
-            </div>
+            <div className="absolute inset-0 z-20 pointer-events-none">{analysis}</div>
           )}
 
           {!data && (

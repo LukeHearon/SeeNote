@@ -223,9 +223,15 @@ export function useBuzzdetect({ initialUi, dir, ident, file, trimActivationPrefi
   const [buzzdetectAutoBinWidth, setBuzzdetectAutoBinWidth] = useState(0);
   const [buzzdetectAutoYRange, setBuzzdetectAutoYRange] = useState<{ min: number; max: number } | null>(null);
 
+  // Which results are loaded. A reload of the same source (the refresh button,
+  // or a run streaming its results in) keeps what's shown until the new read
+  // lands, and keeps the view's settings; only a different source starts over.
+  const sourceKey = `${file ?? ''}\0${dir ?? ''}\0${ident ?? ''}\0${trimActivationPrefix ?? true}`;
+  const loadedKeyRef = useRef<string | null>(null);
+
   // Each file starts from its own auto Y-range rather than inheriting a manual
   // override typed against a different file's activations.
-  useEffect(() => { setBuzzdetectYAxisOverride(null); }, [buzzdetectData]);
+  useEffect(() => { setBuzzdetectYAxisOverride(null); }, [sourceKey]);
 
   // A series-mode flip resets the pinned Y-range: an activation and a detection
   // rate aren't in comparable units. (Pinned bin widths are kept per mode
@@ -242,13 +248,16 @@ export function useBuzzdetect({ initialUi, dir, ident, file, trimActivationPrefi
       : dir && ident
         ? () => readBuzzdetect(dir, ident, trimActivationPrefix)
         : null;
-    if (!read) { setBuzzdetectData(null); return; }
+    if (!read) { loadedKeyRef.current = null; setBuzzdetectData(null); return; }
     let cancelled = false;
-    setBuzzdetectData(null);
+    if (loadedKeyRef.current !== sourceKey) setBuzzdetectData(null);
     read()
-      .then(d => { if (!cancelled) setBuzzdetectData(d); })
+      .then(d => { if (!cancelled) { loadedKeyRef.current = sourceKey; setBuzzdetectData(d); } })
       .catch(err => {
         if (cancelled) return;
+        // A reload caught a file mid-write (a run is appending to it): keep
+        // what's shown; the next reload will read it whole.
+        if (loadedKeyRef.current === sourceKey) return;
         setBuzzdetectData(null);
         addLog(`buzzdetect load error: ${err}`, 'error');
         onLoadError?.(String(err));
