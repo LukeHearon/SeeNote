@@ -88,6 +88,7 @@ export const projectSettingsModal = {
   get tabSettings() { return getOverride('ui.projectSettingsModal.tabSettings') ?? "Project Settings"; },
   get tabPreferences() { return getOverride('ui.projectSettingsModal.tabPreferences') ?? "User Preferences"; },
   get tabSingleFile() { return getOverride('ui.projectSettingsModal.tabSingleFile') ?? "Single File"; },
+  get tabBuzzdetect() { return getOverride('ui.projectSettingsModal.tabBuzzdetect') ?? "buzzdetect"; },
   get singleFileIntro() { return getOverride('ui.projectSettingsModal.singleFileIntro') ?? "How files opened on their own, outside any project, are read. Projects keep their own copies of these in Project Settings."; },
   get closeButton() { return getOverride('ui.projectSettingsModal.closeButton') ?? "Close"; },
   get ffmpegPathLabel() { return getOverride('ui.projectSettingsModal.ffmpegPathLabel') ?? "ffmpeg location"; },
@@ -227,6 +228,29 @@ export const projectBaseFields = {
   get repoUrlPlaceholder() { return getOverride('ui.projectBaseFields.repoUrlPlaceholder') ?? "https://github.com/your-lab/annotations.git"; },
   get addTokenLabel() { return getOverride('ui.projectBaseFields.addTokenLabel') ?? "Add access token"; },
   get advancedSection() { return getOverride('ui.projectBaseFields.advancedSection') ?? "Advanced"; },
+};
+
+export const buzzdetectSettings = {
+  get readingHeading() { return getOverride('ui.buzzdetectSettings.readingHeading') ?? "Results"; },
+  get analysisHeading() { return getOverride('ui.buzzdetectSettings.analysisHeading') ?? "Analysis settings"; },
+  get analysisIntro() { return getOverride('ui.buzzdetectSettings.analysisIntro') ?? "SeeNote can run buzzdetect on the track you're viewing, using an installed copy of the buzzdetect app. Results go to the buzzdetect directory above."; },
+  get appLabel() { return getOverride('ui.buzzdetectSettings.appLabel') ?? "buzzdetect app"; },
+  get appPlaceholder() { return getOverride('ui.buzzdetectSettings.appPlaceholder') ?? "path to buzzdetect.app, its install folder, or a clone of the repository"; },
+  get appAutoDetected() { return getOverride('ui.buzzdetectSettings.appAutoDetected') ?? "found automatically"; },
+  get appHint() { return getOverride('ui.buzzdetectSettings.appHint') ?? "Applies to every project on this computer."; },
+  get appChecking() { return getOverride('ui.buzzdetectSettings.appChecking') ?? "Checking…"; },
+  get browse() { return getOverride('ui.buzzdetectSettings.browse') ?? "Browse"; },
+  get modelLabel() { return getOverride('ui.buzzdetectSettings.modelLabel') ?? "Model"; },
+  get modelChoose() { return getOverride('ui.buzzdetectSettings.modelChoose') ?? "Choose a model…"; },
+  get modelMissing() { return getOverride('ui.buzzdetectSettings.modelMissing') ?? "(not installed)"; },
+  get classesLabel() { return getOverride('ui.buzzdetectSettings.classesLabel') ?? "Classes out"; },
+  get classesAll() { return getOverride('ui.buzzdetectSettings.classesAll') ?? "All"; },
+  get gainLabel() { return getOverride('ui.buzzdetectSettings.gainLabel') ?? "Gain"; },
+  get gainHelp() { return getOverride('ui.buzzdetectSettings.gainHelp') ?? "multiplies the audio before analysis; 1 leaves it unchanged"; },
+  get fullQualityLabel() { return getOverride('ui.buzzdetectSettings.fullQualityLabel') ?? "Full quality decoding"; },
+  get fullQualityHint() { return getOverride('ui.buzzdetectSettings.fullQualityHint') ?? "Resample at soxr's HQ setting instead of the faster default. Results differ slightly."; },
+  get locked() { return getOverride('ui.buzzdetectSettings.locked') ?? "Locked to match the results already in the buzzdetect directory. buzzdetect won't add results with different settings to a folder."; },
+  get noDirectory() { return getOverride('ui.buzzdetectSettings.noDirectory') ?? "Set a buzzdetect directory above to analyze tracks from SeeNote."; },
 };
 
 export const directoryField = {

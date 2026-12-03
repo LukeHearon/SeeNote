@@ -316,6 +316,11 @@ export interface AppSettings {
   annotatorName?: string;
   /** Settings for files opened outside a project (single-file mode). */
   singleFile?: SingleFileSettings;
+  /**
+   * The buzzdetect install SeeNote runs analyses with: the app (or a clone of
+   * its repository). Per machine, so app-wide rather than in a project.
+   */
+  buzzdetectAppPath?: string;
 }
 
 /**
@@ -354,6 +359,8 @@ export interface ProjectSettings {
    *  turn off for a project whose arbitrary per-frame columns (SPL, loss, ...)
    *  might genuinely start with that string. */
   buzzdetectTrimActivationPrefix?: boolean;
+  /** How SeeNote runs buzzdetect on a track (see utils/buzzdetectAnalysis.ts). */
+  buzzdetectAnalysis?: BuzzdetectAnalysisSettings;
   outputFormat: 'txt';
   outputRoundingDecimals?: number;
   nameGradientColors?: [string, string];
@@ -391,6 +398,8 @@ export interface ProjectPreferences {
    * Preferences tab of project settings.
    */
   autoPullRemoteChanges?: boolean;
+  /** Analyze each track with buzzdetect as it opens, if it has no results yet. */
+  buzzdetectAutoAnalyze?: boolean;
   /** Interpret the Find Label search query as a regular expression instead of an exact match. */
   findLabelUseRegex?: boolean;
   /** Match the Find Label search query anywhere in a label instead of requiring an exact match. No effect when findLabelUseRegex is on (regex matching is already unanchored). */
@@ -528,4 +537,20 @@ export interface RecentFileEntry {
   starred?: boolean;
   /** The buzzdetect results CSV last imported for this file, reopened with it. */
   buzzdetectFile?: string;
+}
+
+/**
+ * The buzzdetect settings that fix a results folder's schema. buzzdetect
+ * records them in the folder's `buzzdetect_manifest.json` on its first run and
+ * refuses a later run that differs, so once a manifest exists they are locked
+ * to it (utils/buzzdetectAnalysis.ts).
+ */
+export interface BuzzdetectAnalysisSettings {
+  modelname: string;
+  /** Which of the model's classes get a column. */
+  classesOut: string[];
+  /** Multiplier on the audio before analysis. */
+  gain: number;
+  /** Resample at soxr's HQ instead of the faster QQ. */
+  fullQualityDecode: boolean;
 }

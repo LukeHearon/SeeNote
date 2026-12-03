@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { FolderOpen, HelpCircle } from 'lucide-react';
-import { createProjectModal, projectBaseFields } from '../copy/ui';
+import { createProjectModal, projectBaseFields, projectSettingsModal } from '../copy/ui';
 import { tooltips } from '../copy/tooltips';
 import { Project, ProjectSettings, ProjectPreferences } from '../types';
 import { openDirectoryDialog, checkDirExists, createDirAll, createAnnotationTool, openSyncGuideWindow } from '../utils/tauriCommands';
@@ -10,6 +10,7 @@ import { buildHotkeyMap } from '../utils/annotationTools';
 import { resolveInputPath } from '../utils/projectPaths';
 import { normalizeGitRemoteUrl, applySyncToken, type TokenStorage } from '../utils/gitSync';
 import SettingsModalShell from './SettingsModalShell';
+import BuzzdetectSettingsFields from './BuzzdetectSettingsFields';
 import ProjectBaseFields from './ProjectBaseFields';
 import GitSyncUserFields from './GitSyncUserFields';
 import AnnotatorNameField from './AnnotatorNameField';
@@ -29,7 +30,7 @@ export default function CreateProjectModal({ onCreated, onClose, createProject, 
   const { values: form, set: setForm } = useProjectForm(() => projectFormFromSettings(undefined, randomMagmaGradient()));
   const [syncToken, setSyncToken] = useState('');
   const [syncTokenStorage, setSyncTokenStorage] = useState<TokenStorage>('keychain');
-  const [activeTab, setActiveTab] = useState<'settings' | 'preferences'>('settings');
+  const [activeTab, setActiveTab] = useState<'settings' | 'buzzdetect' | 'preferences'>('settings');
   const [error, setError] = useState('');
   const [isCreating, setIsCreating] = useState(false);
   const [existingProjectName, setExistingProjectName] = useState<string | null>(null);
@@ -142,8 +143,10 @@ export default function CreateProjectModal({ onCreated, onClose, createProject, 
       <SettingsModalShell
         title={createProjectModal.title}
         onClose={onClose}
+        wide
         tabs={[
           { label: createProjectModal.tabSettings, active: activeTab === 'settings', onClick: () => setActiveTab('settings') },
+          { label: projectSettingsModal.tabBuzzdetect, active: activeTab === 'buzzdetect', onClick: () => setActiveTab('buzzdetect') },
           { label: createProjectModal.tabPreferences, active: activeTab === 'preferences', onClick: () => setActiveTab('preferences') },
         ]}
         footer={
@@ -216,6 +219,10 @@ export default function CreateProjectModal({ onCreated, onClose, createProject, 
             />
 
           </>
+        )}
+
+        {activeTab === 'buzzdetect' && (
+          <BuzzdetectSettingsFields projectDir={projectDir} values={form} onChange={setForm} />
         )}
 
         {activeTab === 'preferences' && (

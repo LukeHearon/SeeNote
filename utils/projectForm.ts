@@ -1,4 +1,4 @@
-import type { ProjectSettings } from '../types';
+import type { BuzzdetectAnalysisSettings, ProjectSettings } from '../types';
 import { DEFAULT_OUTPUT_ROUNDING_DECIMALS, DEFAULT_NAME_GRADIENT } from '../constants';
 import { inputToProjectPath, projectPathInput } from './projectPaths';
 
@@ -17,6 +17,8 @@ export interface ProjectFormValues {
   filenameTimeOffsetSeparator: string;
   outputRoundingDecimals: number;
   buzzdetectTrimActivationPrefix: boolean;
+  /** null until a model is chosen; analysis isn't offered before then. */
+  buzzdetectAnalysis: BuzzdetectAnalysisSettings | null;
   syncRemoteUrl: string;
 }
 
@@ -35,6 +37,7 @@ export function projectFormFromSettings(
     filenameTimeOffsetSeparator: settings?.filenameTimeOffsetSeparator ?? '',
     outputRoundingDecimals: settings?.outputRoundingDecimals ?? DEFAULT_OUTPUT_ROUNDING_DECIMALS,
     buzzdetectTrimActivationPrefix: settings?.buzzdetectTrimActivationPrefix ?? true,
+    buzzdetectAnalysis: settings?.buzzdetectAnalysis ?? null,
     syncRemoteUrl: settings?.gitSync?.remoteUrl ?? '',
   };
 }
@@ -65,6 +68,7 @@ export function settingsFromProjectForm(
     annotationDirectory: inputToProjectPath(projectDir, v.annotationDir),
     buzzdetectDirectory: v.buzzdetectDir ? inputToProjectPath(projectDir, v.buzzdetectDir) : undefined,
     buzzdetectTrimActivationPrefix: v.buzzdetectTrimActivationPrefix,
+    buzzdetectAnalysis: v.buzzdetectAnalysis ?? undefined,
     filenameTimeFormat: v.filenameTimeFormat.trim() || undefined,
     filenameTimeOffsetSeparator: v.filenameTimeOffsetSeparator.trim() || undefined,
     outputFormat: base?.outputFormat ?? 'txt',

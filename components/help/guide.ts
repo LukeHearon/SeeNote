@@ -479,6 +479,8 @@ export const GUIDE: Part[] = [
           { kind: 'p', text: help.projectSettings.p1 },
           { kind: 'h', id: 'settings-tab', text: help.projectSettings.h_settings },
           { kind: 'p', text: help.projectSettings.p_settings },
+          { kind: 'h', id: 'buzzdetect-tab', text: help.projectSettings.h_buzzdetect },
+          { kind: 'p', text: help.projectSettings.p_buzzdetect },
           { kind: 'h', id: 'prefs-tab', text: help.projectSettings.h_prefs },
           { kind: 'p', text: help.projectSettings.p_prefs },
           { kind: 'h', id: 'app-tab', text: help.projectSettings.h_app },

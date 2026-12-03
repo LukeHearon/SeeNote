@@ -13,11 +13,13 @@ interface Props {
   footer: React.ReactNode;
   children: React.ReactNode;
   tabs?: ModalTab[];
+  /** Wider than the default, for a modal with more to show side by side. */
+  wide?: boolean;
 }
 
-export default function SettingsModalShell({ title, onClose, footer, children, tabs }: Props) {
+export default function SettingsModalShell({ title, onClose, footer, children, tabs, wide }: Props) {
   return (
-    <div className="bg-gray-900 border border-gray-700 rounded-xl w-full max-w-lg shadow-2xl max-h-[85vh] flex flex-col overflow-hidden">
+    <div className={`bg-gray-900 border border-gray-700 rounded-xl w-full ${wide ? 'max-w-2xl' : 'max-w-lg'} shadow-2xl max-h-[85vh] flex flex-col overflow-hidden`}>
       <div className="flex items-center justify-between px-6 py-4 border-b border-gray-700 flex-none">
         <h2 className="text-white text-lg font-semibold">{title}</h2>
         <button onClick={onClose} className="text-gray-400 hover:text-white transition-colors">

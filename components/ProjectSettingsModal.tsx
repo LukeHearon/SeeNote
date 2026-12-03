@@ -13,12 +13,13 @@ import ProjectBaseFields from './ProjectBaseFields';
 import GitSyncUserFields from './GitSyncUserFields';
 import ApplicationSettingsFields from './ApplicationSettingsFields';
 import SingleFileSettingsFields from './SingleFileSettingsFields';
+import BuzzdetectSettingsFields from './BuzzdetectSettingsFields';
 import ModalBackdrop from './ModalBackdrop';
 import { useProjectForm } from '../hooks/useProjectForm';
 import { projectFormFromSettings, missingProjectField, settingsFromProjectForm } from '../utils/projectForm';
 
 type Step = 'form' | 'annotationCopyConfirm' | 'conflictConfirm';
-export type SettingsTab = 'application' | 'singleFile' | 'settings' | 'preferences';
+export type SettingsTab = 'application' | 'singleFile' | 'settings' | 'buzzdetect' | 'preferences';
 
 interface Props {
   /** Omit to open the modal in application-settings-only mode (from the
@@ -232,9 +233,11 @@ export default function ProjectSettingsModal({ project, onSave, onClose, initial
         <SettingsModalShell
           title={project ? projectSettingsModal.title : projectSettingsModal.titleApplicationOnly}
           onClose={onClose}
+          wide
           tabs={project ? [
             { label: projectSettingsModal.tabApplication, active: activeTab === 'application', onClick: () => setActiveTab('application') },
             { label: projectSettingsModal.tabSettings, active: activeTab === 'settings', onClick: () => setActiveTab('settings') },
+            { label: projectSettingsModal.tabBuzzdetect, active: activeTab === 'buzzdetect', onClick: () => setActiveTab('buzzdetect') },
             { label: projectSettingsModal.tabPreferences, active: activeTab === 'preferences', onClick: () => setActiveTab('preferences') },
           ] : [
             { label: projectSettingsModal.tabApplication, active: activeTab === 'application', onClick: () => setActiveTab('application') },
@@ -297,10 +300,17 @@ export default function ProjectSettingsModal({ project, onSave, onClose, initial
                 onChange={setForm}
                 mediaDirNotExistMessage={projectSettingsModal.mediaDirMissing}
                 annotationDirNotExistMessage={projectSettingsModal.annotationDirMissing}
-                advancedDefaultOpen={!!project.buzzdetectDirectoryAbs}
+                advancedDefaultOpen={!!project.settings.gitSync?.remoteUrl}
                 onAddAccessToken={() => { setActiveTab('preferences'); setFocusToken(true); }}
               />
 
+              {error && <p className="text-red-400 text-sm whitespace-pre-wrap">{error}</p>}
+            </>
+          )}
+
+          {project && activeTab === 'buzzdetect' && (
+            <>
+              <BuzzdetectSettingsFields projectDir={project.projectDir} values={form} onChange={setForm} />
               {error && <p className="text-red-400 text-sm whitespace-pre-wrap">{error}</p>}
             </>
           )}

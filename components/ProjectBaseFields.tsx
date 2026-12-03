@@ -7,7 +7,6 @@ import GradientPicker from './GradientPicker';
 import DirectoryField from './DirectoryField';
 import CollapsibleSection from './CollapsibleSection';
 import FilenameTimeFields from './FilenameTimeFields';
-import BuzzdetectReadingFields from './BuzzdetectReadingFields';
 import { openSyncGuideWindow } from '../utils/tauriCommands';
 import { normalizeGitRemoteUrl } from '../utils/gitSync';
 
@@ -35,9 +34,8 @@ export default function ProjectBaseFields({
   onAddAccessToken,
 }: Props) {
   const {
-    name, gradientColors, mediaDir, annotationDir, buzzdetectDir, filenameTimeFormat,
-    filenameTimeOffsetSeparator, outputRoundingDecimals,
-    buzzdetectTrimActivationPrefix, syncRemoteUrl,
+    name, gradientColors, mediaDir, annotationDir, filenameTimeFormat,
+    filenameTimeOffsetSeparator, outputRoundingDecimals, syncRemoteUrl,
   } = values;
   const onNameInput = (v: string) => onChange({ name: v });
   const onGradientChange = (v: [string, string]) => onChange({ gradientColors: v });
@@ -46,8 +44,6 @@ export default function ProjectBaseFields({
   const onFilenameTimeFormatChange = (v: string) => onChange({ filenameTimeFormat: v });
   const onFilenameTimeOffsetSeparatorChange = (v: string) => onChange({ filenameTimeOffsetSeparator: v });
   const onOutputRoundingDecimalsChange = (v: number) => onChange({ outputRoundingDecimals: v });
-  const onBuzzdetectDirChange = (v: string) => onChange({ buzzdetectDir: v });
-  const onBuzzdetectTrimActivationPrefixChange = (v: boolean) => onChange({ buzzdetectTrimActivationPrefix: v });
   const onSyncRemoteUrlChange = (v: string) => onChange({ syncRemoteUrl: v });
   const nameRef = useRef<HTMLDivElement>(null);
 
@@ -142,24 +138,6 @@ export default function ProjectBaseFields({
       </div>
 
       <CollapsibleSection title={projectBaseFields.advancedSection} defaultOpen={advancedDefaultOpen}>
-        <div>
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-gray-400 text-xs font-medium uppercase tracking-wider">{projectBaseFields.buzzdetectSectionLabel}</span>
-          </div>
-          <DirectoryField
-            label={projectBaseFields.buzzdetectLabel}
-            projectDir={projectDir}
-            value={buzzdetectDir}
-            onChange={onBuzzdetectDirChange}
-            placeholder={projectBaseFields.buzzdetectPlaceholder}
-            notExistMessage="Directory does not exist."
-          />
-          <BuzzdetectReadingFields
-            trimActivationPrefix={buzzdetectTrimActivationPrefix}
-            onTrimActivationPrefixChange={onBuzzdetectTrimActivationPrefixChange}
-          />
-        </div>
-
         <div>
           <div className="flex items-center justify-between mb-2">
             <span className="text-gray-400 text-xs font-medium uppercase tracking-wider">{projectBaseFields.syncLabel}</span>

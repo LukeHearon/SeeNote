@@ -1,0 +1,160 @@
+/**
+ * Running buzzdetect from SeeNote: the analysis settings, how a results
+ * folder's manifest locks them, and a run's progress.
+ *
+ * buzzdetect writes `buzzdetect_manifest.json` at the top of a results folder
+ * on its first run there, recording the settings that fix the result files'
+ * schema, and refuses any later run whose settings differ
+ * (buzzdetect/engine/src/pipeline/manifest.py). So once a folder has a
+ * manifest, SeeNote's settings are locked to it: the settings form shows the
+ * manifest's values, and a run that couldn't match them is not offered.
+ */
+import type { BuzzdetectAnalysisSettings } from '../types';
+import type { BuzzdetectModel } from './tauriCommands';
+
+/** The locking part of a manifest, with buzzdetect's defaults for keys an
+ * older manifest predates. */
+export interface LockingManifest {
+  modelname: string;
+  outputMode: 'activations' | 'detections';
+  /** null for a detections folder, which has no class list. */
+  classesOut: string[] | null;
+  gain: number;
+  fullQualityDecode: boolean;
+  /** 'fp32' or 'fp16'; null for a manifest from before buzzdetect recorded it. */
+  inferenceDtype: string | null;
+}
+
+/** Read a manifest's locking keys, or null if it isn't one. A manifest older
+ * than a key gets the value buzzdetect assumes for it (KEYS_LEGACY): full
+ * quality decoding, and unity gain. */
+export function parseLockingManifest(text: string): LockingManifest | null {
+  let raw: Record<string, unknown>;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!raw || typeof raw !== 'object' || typeof raw.modelname !== 'string') return null;
+  const classes = Array.isArray(raw.classes_out) ? raw.classes_out.filter((c): c is string => typeof c === 'string') : null;
+  return {
+    modelname: raw.modelname,
+    outputMode: raw.output_mode === 'detections' ? 'detections' : 'activations',
+    classesOut: classes,
+    gain: typeof raw.gain === 'number' ? raw.gain : 1,
+    fullQualityDecode: typeof raw.full_quality_decode === 'boolean' ? raw.full_quality_decode : true,
+    inferenceDtype: typeof raw.inference_dtype === 'string' ? raw.inference_dtype : null,
+  };
+}
+
+/** The settings a locked folder dictates. */
+export function settingsFromManifest(m: LockingManifest): BuzzdetectAnalysisSettings {
+  return {
+    modelname: m.modelname,
+    classesOut: m.classesOut ?? [],
+    gain: m.gain,
+    fullQualityDecode: m.fullQualityDecode,
+  };
+}
+
+/** Starting settings for a model: every class, unchanged audio, fast decoding. */
+export function defaultAnalysisSettings(model: BuzzdetectModel): BuzzdetectAnalysisSettings {
+  return { modelname: model.name, classesOut: [...model.classes], gain: 1, fullQualityDecode: false };
+}
+
+/**
+ * Why a folder's existing results rule out any run from SeeNote, whatever its
+ * settings, or null. SeeNote writes activations from the CPU, which computes in
+ * full precision, so it can't add to a folder of detections or of results
+ * computed in reduced precision on a GPU.
+ */
+export function manifestBlocker(m: LockingManifest | null): string | null {
+  if (!m) return null;
+  if (m.outputMode === 'detections') {
+    return 'This results folder holds buzzdetect detections, not activations. SeeNote can only add activations, so choose another buzzdetect directory to analyze into.';
+  }
+  if (m.inferenceDtype === 'fp16') {
+    return 'This results folder was analyzed in reduced precision (fp16) on a GPU. SeeNote runs buzzdetect on the CPU in full precision, and the two cannot share a folder.';
+  }
+  return null;
+}
+
+/** How `s` differs from what a folder's manifest locked, one line per setting. */
+export function manifestConflicts(s: BuzzdetectAnalysisSettings, m: LockingManifest): string[] {
+  const out: string[] = [];
+  if (s.modelname !== m.modelname) out.push(`model: the folder has ${m.modelname}, the settings say ${s.modelname}`);
+  if (m.classesOut) {
+    const have = new Set(m.classesOut);
+    const want = new Set(s.classesOut);
+    if (have.size !== want.size || [...want].some(c => !have.has(c))) {
+      out.push(`classes: the folder has ${m.classesOut.join(', ')}`);
+    }
+  }
+  if (s.gain !== m.gain) out.push(`gain: the folder has ${m.gain}, the settings say ${s.gain}`);
+  if (s.fullQualityDecode !== m.fullQualityDecode) {
+    out.push(`full quality decoding: the folder has it ${m.fullQualityDecode ? 'on' : 'off'}`);
+  }
+  return out;
+}
+
+/**
+ * Why SeeNote can't analyze with these settings, or null if it can: settings
+ * missing or incomplete, a model this install doesn't have, or a folder whose
+ * manifest rules the run out.
+ */
+export function analysisProblem(
+  s: BuzzdetectAnalysisSettings | undefined,
+  models: BuzzdetectModel[],
+  manifest: LockingManifest | null,
+): string | null {
+  const blocker = manifestBlocker(manifest);
+  if (blocker) return blocker;
+  if (!s || !s.modelname) return 'Choose a model under Project Settings → buzzdetect.';
+  const model = models.find(m => m.name === s.modelname);
+  if (!model) return `The buzzdetect install has no model named ${s.modelname}.`;
+  if (s.classesOut.length === 0) return 'Choose at least one class to output.';
+  const unknown = s.classesOut.filter(c => !model.classes.includes(c));
+  if (unknown.length) return `${s.modelname} has no class named ${unknown.join(', ')}.`;
+  if (!(Number.isFinite(s.gain) && s.gain > 0)) return 'Gain must be a number greater than 0.';
+  if (manifest) {
+    const conflicts = manifestConflicts(s, manifest);
+    if (conflicts.length) return `These settings don't match the results already in the folder (${conflicts.join('; ')}).`;
+  }
+  return null;
+}
+
+/** How far a one-file run has got. */
+export interface RunProgress {
+  /** Seconds of audio in the file; null until the engine opens it. */
+  durationS: number | null;
+  /** Seconds analyzed: what an earlier run left, plus this run's chunks. */
+  doneS: number;
+}
+
+export const NO_PROGRESS: RunProgress = { durationS: null, doneS: 0 };
+
+/** Fold one engine progress event into `p`. `file_start` gives the file's
+ * length and how much of it is left (less than all of it when resuming);
+ * each `chunk_done` adds its span. */
+export function foldProgress(p: RunProgress, e: { event: string; [key: string]: unknown }): RunProgress {
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  if (e.event === 'file_start') {
+    const duration = num(e.duration);
+    const work = num(e.work_seconds) ?? duration;
+    if (duration === null || work === null) return p;
+    return { durationS: duration, doneS: Math.max(0, duration - work) };
+  }
+  if (e.event === 'chunk_done') {
+    const start = num(e.chunk_start);
+    const end = num(e.chunk_end);
+    if (start === null || end === null) return p;
+    return { ...p, doneS: p.doneS + Math.max(0, end - start) };
+  }
+  return p;
+}
+
+/** 0–1, or null while the length is unknown. */
+export function progressFraction(p: RunProgress): number | null {
+  if (p.durationS === null || p.durationS <= 0) return null;
+  return Math.min(1, p.doneS / p.durationS);
+}

@@ -2,6 +2,7 @@ pub mod annotation_tools;
 pub mod archive;
 pub mod audio;
 pub mod buzzdetect;
+pub mod buzzdetect_engine;
 pub mod scan;
 pub mod credentials;
 pub mod diagnostics;

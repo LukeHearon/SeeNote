@@ -1,5 +1,6 @@
 import { invoke, convertFileSrc, Channel } from '@tauri-apps/api/core';
 import { BuzzdetectData } from '../types';
+import type { BuzzdetectAnalysisSettings } from '../types';
 
 // ── Types returned by Rust ────────────────────────────────────────────────────
 
@@ -633,3 +634,44 @@ export async function onWindowCloseRequested(beforeClose: () => Promise<void>): 
   const { getCurrentWindow } = await import('@tauri-apps/api/window');
   return getCurrentWindow().onCloseRequested(() => beforeClose());
 }
+
+// ── buzzdetect analysis (src-tauri/src/commands/buzzdetect_engine.rs) ────────
+
+export interface BuzzdetectModel {
+  name: string;
+  classes: string[];
+  framelengthS: number | null;
+  description: string | null;
+}
+
+/** The engine found at a buzzdetect install, and the models it can run.
+ * Rejects with a message when there's no engine there. */
+export const buzzdetectEngineInfo = (appPath: string): Promise<{ engine: string; models: BuzzdetectModel[] }> =>
+  invoke('buzzdetect_engine_info', { appPath });
+
+/** buzzdetect's usual install location on this platform, if it's there. */
+export const buzzdetectDefaultAppPath = (): Promise<string | null> =>
+  invoke('buzzdetect_default_app_path');
+
+/** What a run reports: the engine's progress events, its other output, and
+ * finally its exit. */
+export type BuzzdetectRunEvent =
+  | { kind: 'progress'; event: { event: string; [key: string]: unknown } }
+  | { kind: 'log'; line: string }
+  | { kind: 'exit'; code: number | null; stopped: boolean };
+
+/** Analyze one file (`file`, relative to `dirAudio`) into `dirOut`. Resolves
+ * with the run's id once it has started; events follow on `onEvent`. */
+export const startBuzzdetectRun = (
+  req: BuzzdetectAnalysisSettings & { appPath: string; dirAudio: string; dirOut: string; file: string },
+  onEvent: (e: BuzzdetectRunEvent) => void,
+): Promise<number> => {
+  const channel = new Channel<BuzzdetectRunEvent>();
+  channel.onmessage = onEvent;
+  return invoke('start_buzzdetect_run', { req, onEvent: channel });
+};
+
+/** Ask the run (`id`, or whichever is going) to stop; it keeps its partial
+ * results for next time. */
+export const stopBuzzdetectRun = (id?: number): Promise<void> =>
+  invoke('stop_buzzdetect_run', { id: id ?? null });

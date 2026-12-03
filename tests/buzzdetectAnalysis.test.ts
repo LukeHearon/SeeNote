@@ -1,0 +1,83 @@
+import { describe, it, expect } from 'vitest';
+import {
+  analysisProblem, defaultAnalysisSettings, foldProgress, manifestBlocker, manifestConflicts,
+  NO_PROGRESS, parseLockingManifest, progressFraction, settingsFromManifest,
+} from '../utils/buzzdetectAnalysis';
+
+const model = { name: 'balanced_v1', classes: ['ins_buzz', 'ambient_rain', 'human'], framelengthS: 0.96, description: null };
+const manifestText = JSON.stringify({
+  modelname: 'balanced_v1', output_mode: 'activations', classes_out: ['human', 'ins_buzz'],
+  precision: null, framehop_prop: 1, full_quality_decode: false, gain: 1.0, inference_dtype: 'fp32',
+});
+
+describe('parseLockingManifest', () => {
+  it('reads the locking keys', () => {
+    expect(parseLockingManifest(manifestText)).toEqual({
+      modelname: 'balanced_v1', outputMode: 'activations', classesOut: ['human', 'ins_buzz'],
+      gain: 1, fullQualityDecode: false, inferenceDtype: 'fp32',
+    });
+  });
+  it('gives an old manifest buzzdetect\'s legacy values', () => {
+    const m = parseLockingManifest('{"modelname": "m", "output_mode": "activations", "classes_out": ["a"]}');
+    expect(m?.fullQualityDecode).toBe(true);
+    expect(m?.gain).toBe(1);
+    expect(m?.inferenceDtype).toBeNull();
+  });
+  it('is null for something that is not a manifest', () => {
+    expect(parseLockingManifest('nope')).toBeNull();
+    expect(parseLockingManifest('{}')).toBeNull();
+  });
+});
+
+describe('locking', () => {
+  const m = parseLockingManifest(manifestText)!;
+  it('adopts the manifest\'s settings, which then conflict with nothing', () => {
+    expect(manifestConflicts(settingsFromManifest(m), m)).toEqual([]);
+    expect(analysisProblem(settingsFromManifest(m), [model], m)).toBeNull();
+  });
+  it('compares classes as a set', () => {
+    expect(manifestConflicts({ ...settingsFromManifest(m), classesOut: ['ins_buzz', 'human'] }, m)).toEqual([]);
+    expect(manifestConflicts({ ...settingsFromManifest(m), classesOut: ['ins_buzz'] }, m)).toHaveLength(1);
+  });
+  it('names each setting that differs', () => {
+    const s = { modelname: 'heavy_v1', classesOut: ['human', 'ins_buzz'], gain: 2, fullQualityDecode: true };
+    expect(manifestConflicts(s, m)).toHaveLength(3);
+  });
+  it('rules out detections and fp16 folders whatever the settings', () => {
+    expect(manifestBlocker({ ...m, outputMode: 'detections' })).toMatch(/detections/);
+    expect(manifestBlocker({ ...m, inferenceDtype: 'fp16' })).toMatch(/fp16/);
+    expect(manifestBlocker(m)).toBeNull();
+    expect(analysisProblem(settingsFromManifest(m), [model], { ...m, inferenceDtype: 'fp16' })).toMatch(/fp16/);
+  });
+});
+
+describe('analysisProblem', () => {
+  const ok = defaultAnalysisSettings(model);
+  it('passes complete settings for an installed model', () => {
+    expect(analysisProblem(ok, [model], null)).toBeNull();
+  });
+  it('asks for settings, a known model, classes and a positive gain', () => {
+    expect(analysisProblem(undefined, [model], null)).toMatch(/Choose a model/);
+    expect(analysisProblem({ ...ok, modelname: 'gone' }, [model], null)).toMatch(/no model named gone/);
+    expect(analysisProblem({ ...ok, classesOut: [] }, [model], null)).toMatch(/at least one class/);
+    expect(analysisProblem({ ...ok, classesOut: ['bird'] }, [model], null)).toMatch(/no class named bird/);
+    expect(analysisProblem({ ...ok, gain: 0 }, [model], null)).toMatch(/Gain/);
+  });
+});
+
+describe('progress', () => {
+  it('counts chunks against the file\'s length', () => {
+    let p = foldProgress(NO_PROGRESS, { event: 'file_start', duration: 100, work_seconds: 100 });
+    expect(progressFraction(p)).toBe(0);
+    p = foldProgress(p, { event: 'chunk_done', chunk_start: 0, chunk_end: 25 });
+    expect(progressFraction(p)).toBe(0.25);
+  });
+  it('starts a resumed run from what was already done', () => {
+    const p = foldProgress(NO_PROGRESS, { event: 'file_start', duration: 100, work_seconds: 40 });
+    expect(progressFraction(p)).toBe(0.6);
+  });
+  it('is unknown until the file opens, and ignores other events', () => {
+    expect(progressFraction(NO_PROGRESS)).toBeNull();
+    expect(foldProgress(NO_PROGRESS, { event: 'stage', name: 'loading' })).toBe(NO_PROGRESS);
+  });
+});

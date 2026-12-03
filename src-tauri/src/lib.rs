@@ -103,6 +103,7 @@ pub fn run() {
             // alone ("create": false there) so it can answer `window.open`,
             // which the panel pop-outs use (see commands::window::build_main_window).
             commands::window::build_main_window(app)?;
+            commands::buzzdetect_engine::remember_user_models_dir(app.handle());
             // Windows/Linux hand the launched file to us as a CLI arg on cold start
             // (macOS instead fires RunEvent::Opened below, so this is a no-op there —
             // Finder-launched processes get no meaningful argv).
@@ -166,6 +167,10 @@ pub fn run() {
             commands::window::take_pending_open_file,
             commands::buzzdetect::read_buzzdetect,
             commands::buzzdetect::read_buzzdetect_file,
+            commands::buzzdetect_engine::buzzdetect_engine_info,
+            commands::buzzdetect_engine::buzzdetect_default_app_path,
+            commands::buzzdetect_engine::start_buzzdetect_run,
+            commands::buzzdetect_engine::stop_buzzdetect_run,
             commands::annotation_tools::list_annotation_tools,
             commands::annotation_tools::list_tool_examples,
             commands::annotation_tools::create_annotation_tool,
