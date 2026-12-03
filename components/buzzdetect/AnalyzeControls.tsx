@@ -4,6 +4,10 @@ import { buzzdetectPanel as copy } from '../../copy/ui';
 import { stageLabel } from '../../utils/buzzdetectAnalysis';
 import type { BuzzdetectRunApi } from '../../hooks/useBuzzdetectRun';
 
+/** The small tab in the panel's top-right corner, left of the pop-out button:
+ *  the run's progress, or the prompt to finish a partial analysis. */
+const TAB_CLASS = 'flex items-center gap-2 bg-slate-900/90 border border-slate-700 rounded px-2 py-0.5 text-[11px] text-slate-300';
+
 /** A rate as a multiple of real time: "×340", or "×2.5" below ten. */
 const formatRate = (r: number) => `×${r >= 10 ? Math.round(r) : r.toFixed(1)}`;
 
@@ -19,18 +23,15 @@ interface Props {
  *
  * - while a run goes, a small tab in the top-right corner with its progress
  *   and Stop, clear of the pop-out button;
+ * - with a partial file, the same tab prompting to finish it;
  * - with no results, Analyze this file under the panel's "no activations";
- * - with a partial file, a prompt across the top to finish it;
  * - why the last run failed.
  */
 export default function AnalyzeControls({ run, results }: Props) {
   if (run.running) {
     const pct = run.fraction === null ? null : Math.round(run.fraction * 100);
     return (
-      <div
-        data-buzz-ui
-        className="absolute top-2 right-9 pointer-events-auto flex items-center gap-2 bg-slate-900/90 border border-slate-700 rounded px-2 py-0.5 text-[11px] text-slate-300"
-      >
+      <div data-buzz-ui className={`absolute top-2 right-9 pointer-events-auto ${TAB_CLASS}`}>
         <div className="relative w-16 h-1 rounded bg-slate-700 overflow-hidden" role="progressbar"
           aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined}>
           {pct === null
@@ -86,10 +87,19 @@ export default function AnalyzeControls({ run, results }: Props) {
   }
   if (results === 'partial') {
     return (
-      <div data-buzz-ui className="absolute top-2 left-1/2 -translate-x-1/2 pointer-events-auto flex flex-col items-center gap-1">
-        <div className="flex items-center gap-2 bg-slate-900/90 border border-slate-700 rounded px-2 py-1 text-xs text-slate-300">
-          <span>{copy.partialResults}</span>
-          {button(copy.finishAnalysisButton)}
+      <div data-buzz-ui className="absolute top-2 right-9 pointer-events-auto flex flex-col items-end gap-1">
+        <div className={TAB_CLASS}>
+          <span className="whitespace-nowrap">{copy.partialResults}</span>
+          <button
+            type="button"
+            onClick={run.analyze}
+            disabled={!!run.problem}
+            data-tooltip={run.problem ?? copy.analyzeTooltip}
+            className="flex items-center gap-1 px-1.5 rounded bg-amber-500/90 hover:bg-amber-400 text-slate-900 font-medium whitespace-nowrap disabled:opacity-40 disabled:hover:bg-amber-500/90"
+          >
+            <Play size={9} />
+            {copy.finishAnalysisButton}
+          </button>
         </div>
         {note}
       </div>
