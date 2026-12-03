@@ -1,3 +1,4 @@
+import type React from 'react';
 import type { RefObject } from 'react';
 import NeuronPalette from '../NeuronPalette';
 import BuzzdetectPanel from '../BuzzdetectPanel';
@@ -124,11 +125,13 @@ interface TrackPanelProps {
   onSeek: (time: number) => void;
   /** Take the height the parent leaves rather than the saved panel height. */
   fill?: boolean;
+  /** The analysis controls, in a project (components/buzzdetect/AnalyzeControls.tsx). */
+  analysis?: React.ReactNode;
 }
 
 export function BuzzdetectTrackPanel({
   buzzdetect: b, subset, toolColors, viewportStore, currentTimeStore, selection, timeDisplayUnit,
-  trackStartDate, dateTimeFormat, spectrogramRef, onSelectionChange, onBoundAnnotationChange, onSeek, fill,
+  trackStartDate, dateTimeFormat, spectrogramRef, onSelectionChange, onBoundAnnotationChange, onSeek, fill, analysis,
 }: TrackPanelProps) {
   return (
     <BuzzdetectPanel
@@ -162,6 +165,7 @@ export function BuzzdetectTrackPanel({
       onSelectionChange={onSelectionChange}
       onBoundAnnotationChange={onBoundAnnotationChange}
       onSeek={onSeek}
+      analysis={analysis}
       onScrollWheel={(deltaX, deltaY, ctrlKey, metaKey, clientX) =>
         spectrogramRef.current?.applyWheel(deltaX, deltaY, ctrlKey, metaKey, clientX)
       }

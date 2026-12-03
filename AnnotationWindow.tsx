@@ -62,6 +62,8 @@ import TrackColumn from './components/TrackColumn';
 import SubsetEmptyNotice from './components/SubsetEmptyNotice';
 import { usePopouts } from './hooks/usePopouts';
 import { BuzzdetectNeuronPalette, BuzzdetectSettingsBlock, BuzzdetectTrackPanel } from './components/buzzdetect/BuzzdetectViews';
+import AnalyzeControls from './components/buzzdetect/AnalyzeControls';
+import { useBuzzdetectRun } from './hooks/useBuzzdetectRun';
 import MessageDialog from './components/MessageDialog';
 import ConfirmDialog from './components/ConfirmDialog';
 import ProjectHeader from './components/ProjectHeader';
@@ -306,6 +308,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
     allNonMediaFiles, setAllNonMediaFiles,
     runMediaScan, runAnnotationScan, runBuzzdetectScan,
     handleRefreshFiles, refreshFileTree, rescanAnnotations, rescanBuzzdetect, refreshFolder,
+    addBuzzdetectResult,
   } = useProjectScans({ project, allTracks, setAllMediaFiles, addLog });
 
   // Shared project-switch guard for the debounced persistence effects
@@ -351,6 +354,24 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
     reloadNonce: buzzdetectReloadNonce,
     addLog,
   });
+  // Running buzzdetect on the open track (Analyze this file, auto-analysis).
+  // A finished run's results are counted and loaded straight away.
+  const handleBuzzdetectRunFinished = useCallback((resultPath: string) => {
+    addBuzzdetectResult(resultPath);
+    setBuzzdetectReloadNonce(n => n + 1);
+  }, [addBuzzdetectResult]);
+  const setBuzzdetectAutoAnalyze = useCallback((on: boolean) => {
+    updateProjectPreferences(project.id, { buzzdetectAutoAnalyze: on });
+  }, [project.id, updateProjectPreferences]);
+  const buzzdetectRun = useBuzzdetectRun({
+    project,
+    trackPath,
+    hasResults: !!trackPath && buzzdetectTracks.has(trackPath),
+    setAutoAnalyze: setBuzzdetectAutoAnalyze,
+    onFinished: handleBuzzdetectRunFinished,
+    addLog,
+  });
+
   // The persisted settings (useProjectPersistence) and the Shift+S hotkey; the
   // views take the whole hook.
   const {
@@ -1814,6 +1835,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
                  onSelectionChange={handleSelectionChange}
                  onBoundAnnotationChange={setBoundAnnotationId}
                  onSeek={seek}
+                 analysis={<AnalyzeControls run={buzzdetectRun} hasData={!!buzzdetect.buzzdetectData} />}
                />
             ),
           } : null}

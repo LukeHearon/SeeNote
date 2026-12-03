@@ -438,6 +438,12 @@ export const buzzdetectPanel = {
   get rawActivationsHeader() { return getOverride('ui.buzzdetectPanel.rawActivationsHeader') ?? "Activations"; },
   get avgActivationsHeader() { return getOverride('ui.buzzdetectPanel.avgActivationsHeader') ?? "Mean Activations"; },
   get noValue() { return getOverride('ui.buzzdetectPanel.noValue') ?? "–"; },
+  get analyzeButton() { return getOverride('ui.buzzdetectPanel.analyzeButton') ?? "Analyze this file"; },
+  get analyzeTooltip() { return getOverride('ui.buzzdetectPanel.analyzeTooltip') ?? "Run buzzdetect on this track with the project's analysis settings"; },
+  get analyzing() { return getOverride('ui.buzzdetectPanel.analyzing') ?? "Analyzing"; },
+  get stopAnalysisTooltip() { return getOverride('ui.buzzdetectPanel.stopAnalysisTooltip') ?? "Stop. What's done so far is kept, and the next run picks up from there."; },
+  get autoAnalyzeLabel() { return getOverride('ui.buzzdetectPanel.autoAnalyzeLabel') ?? "Auto-analyze"; },
+  get autoAnalyzeTooltip() { return getOverride('ui.buzzdetectPanel.autoAnalyzeTooltip') ?? "Analyze each track as it opens, if it has no buzzdetect results yet"; },
 };
 
 export const debugConsole = {

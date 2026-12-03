@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  analysisProblem, defaultAnalysisSettings, foldProgress, manifestBlocker, manifestConflicts,
+  analysisProblem, defaultAnalysisSettings, engineErrorFromLine, foldProgress, manifestBlocker, manifestConflicts,
   NO_PROGRESS, parseLockingManifest, progressFraction, settingsFromManifest,
 } from '../utils/buzzdetectAnalysis';
 
@@ -79,5 +79,21 @@ describe('progress', () => {
   it('is unknown until the file opens, and ignores other events', () => {
     expect(progressFraction(NO_PROGRESS)).toBeNull();
     expect(foldProgress(NO_PROGRESS, { event: 'stage', name: 'loading' })).toBe(NO_PROGRESS);
+  });
+});
+
+describe('engineErrorFromLine', () => {
+  it('explains an engine too old for single files', () => {
+    expect(engineErrorFromLine('buzzdetect.py: error: unrecognized arguments: --only a/b.wav'))
+      .toMatch(/Update buzzdetect/);
+  });
+  it('takes the message from a logged error', () => {
+    expect(engineErrorFromLine('2026-12-03 17:00:00.000 [ERROR] Results have already been written'))
+      .toBe('Results have already been written');
+    expect(engineErrorFromLine('ERROR: Output must either be a directory or a .csv file'))
+      .toBe('Output must either be a directory or a .csv file');
+  });
+  it('ignores ordinary output', () => {
+    expect(engineErrorFromLine('2026-12-03 17:00:00.000 [INFO] analyzer 0 launching')).toBeNull();
   });
 });

@@ -158,6 +158,8 @@ interface BuzzdetectPanelProps {
   onBoundAnnotationChange: (id: string | null) => void;
   onSeek: (time: number) => void;
   onScrollWheel?: (deltaX: number, deltaY: number, ctrlKey: boolean, metaKey: boolean, clientX: number) => void;
+  /** Shown over the plot: the analysis controls, in a project. */
+  analysis?: React.ReactNode;
 }
 
 export default function BuzzdetectPanel({
@@ -192,6 +194,7 @@ export default function BuzzdetectPanel({
   onBoundAnnotationChange,
   onSeek,
   onScrollWheel,
+  analysis,
 }: BuzzdetectPanelProps) {
   const areaRef = useRef<HTMLDivElement>(null);
 
@@ -1097,6 +1100,12 @@ export default function BuzzdetectPanel({
             >
               <FoldVertical size={13} />
             </button>
+          )}
+
+          {analysis && (
+            <div data-buzz-ui className={`absolute z-20 flex justify-center ${data ? 'top-1 left-1/2 -translate-x-1/2' : 'inset-x-0 top-1/2 mt-4'}`}>
+              {analysis}
+            </div>
           )}
 
           {!data && (

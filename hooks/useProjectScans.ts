@@ -270,6 +270,13 @@ export function useProjectScans({ project, allTracks, setAllMediaFiles, addLog }
   }, [project.mediaDirectoryAbs, project.annotationDirectoryAbs, project.buzzdetectDirectoryAbs,
       setAllMediaFiles, applyPresence, addLog]);
 
+  // A result file a run has just written: counted at once rather than by
+  // rescanning the results directory.
+  const addBuzzdetectResult = useCallback((path: string) => {
+    buzzdetectFilesRef.current = mergeUnique(buzzdetectFilesRef.current, [path]);
+    applyPresence(allTracksRef.current);
+  }, [applyPresence]);
+
   return {
     scanning,
     annotatedTracks, setAnnotatedFiles,
@@ -277,5 +284,6 @@ export function useProjectScans({ project, allTracks, setAllMediaFiles, addLog }
     allNonMediaFiles, setAllNonMediaFiles,
     runMediaScan, runAnnotationScan, runBuzzdetectScan,
     handleRefreshFiles, refreshFileTree, rescanAnnotations, rescanBuzzdetect, refreshFolder,
+    addBuzzdetectResult,
   };
 }

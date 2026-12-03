@@ -158,3 +158,26 @@ export function progressFraction(p: RunProgress): number | null {
   if (p.durationS === null || p.durationS <= 0) return null;
   return Math.min(1, p.doneS / p.durationS);
 }
+
+/** The message a run should show for a line of the engine's output, if the
+ * line reports a failure: an engine too old for `--only`, or a logged ERROR. */
+export function engineErrorFromLine(line: string): string | null {
+  if (/unrecognized arguments:.*--only/.test(line)) {
+    return 'This version of buzzdetect cannot analyze a single file. Update buzzdetect to the latest version.';
+  }
+  const logged = line.match(/\[ERROR\]\s*(.+)$/);
+  if (logged) return logged[1].trim();
+  const fatal = line.match(/^(?:ERROR|error):\s*(.+)$/);
+  return fatal ? fatal[1].trim() : null;
+}
+
+/** What the progress bar says while a run has no fraction to show yet. */
+export function stageLabel(stage: string | null): string {
+  switch (stage) {
+    case 'scanning': return 'Checking results folder…';
+    case 'loading': return 'Loading model…';
+    case 'analyzing': return 'Analyzing…';
+    case 'stopping': return 'Stopping…';
+    default: return 'Starting buzzdetect…';
+  }
+}

@@ -261,6 +261,8 @@ export const GUIDE: Part[] = [
           { kind: 'p', text: help.buzzdetect.p1 },
           { kind: 'live', control: 'buzzdetect' },
           { kind: 'live', control: 'buzzdetect-panel' },
+          { kind: 'h', id: 'analyze', text: help.buzzdetect.h_analyze },
+          { kind: 'p', text: help.buzzdetect.p_analyze },
           { kind: 'h', id: 'reading', text: help.buzzdetect.h_reading },
           { kind: 'p', text: help.buzzdetect.p_reading },
           { kind: 'live', control: 'isolate' },
