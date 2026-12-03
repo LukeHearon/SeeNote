@@ -9,6 +9,7 @@ import { computeLabelPlacement, computeButtonAnchorX } from '../../utils/viewpor
 import type { CurrentTimeStore } from '../../utils/currentTimeStore';
 import { annotationMatchingTool, canBindAnnotationToHotkey, bindAnnotationToHotkey } from '../../utils/bindAnnotationHotkey';
 import ContextMenu, { ContextMenuItem } from '../ContextMenu';
+import type { ClippedEdges } from '../../utils/annotationProjection';
 import type { ScrollSyncHub } from '../../utils/scrollSyncHub';
 import { useScrollTransformLayer } from '../../hooks/useScrollTransformLayer';
 
@@ -19,6 +20,10 @@ interface AnnotationOverlayProps {
   // Display → source time for one annotation (identity when absent). "Copy
   // annotation" reports file time, never the subset's display time.
   annotationToSource?: (annotation: Annotation) => Annotation;
+  // Annotations a subset cut short, by id. A cut end is drawn square and open
+  // (no border, no rounding) so the box reads as continuing off screen, and
+  // has no resize handle: the stored bound there isn't on the axis to drag.
+  clippedEdges?: ReadonlyMap<string, ClippedEdges>;
   selectedAnnotationId: string | null;
   // Shift-selected together (two or more, else empty): drawn selected, and a
   // press on one keeps the set so the whole of it can be dragged or resized.
@@ -182,11 +187,23 @@ const buttonRightFor = (
 // React re-renders remain for what actually changes shape — annotations,
 // selection, zoom — plus a coarse cull window (below) that only advances once
 // per half-viewport of scrolling.
+// A box end a subset cut off: square, with no border, so it reads as running
+// on past the cut rather than stopping there.
+const CUT_START: React.CSSProperties = { borderLeftWidth: 0, borderTopLeftRadius: 0, borderBottomLeftRadius: 0 };
+const CUT_END: React.CSSProperties = { borderRightWidth: 0, borderTopRightRadius: 0, borderBottomRightRadius: 0 };
+const CUT_BOTH: React.CSSProperties = { ...CUT_START, ...CUT_END };
+function cutEdgeStyle(clip: ClippedEdges | undefined): React.CSSProperties | undefined {
+  if (!clip) return undefined;
+  if (clip.start && clip.end) return CUT_BOTH;
+  return clip.start ? CUT_START : clip.end ? CUT_END : undefined;
+}
+
 const AnnotationOverlay: React.FC<AnnotationOverlayProps> = ({
   ident,
   layeredAnnotations,
   annotations,
   annotationToSource,
+  clippedEdges,
   selectedAnnotationId,
   multiSelectedIds,
   onShiftSelectAnnotation,
@@ -426,6 +443,8 @@ const AnnotationOverlay: React.FC<AnnotationOverlayProps> = ({
         const baseColor = annotation.color || "#ffffff";
         const isCustomAnnotation = baseColor.toLowerCase() === "#ffffff" || baseColor.toLowerCase() === "#fff";
         const styleVars = annotationColorStyle(baseColor, isSelected || isMulti);
+        const clip = clippedEdges?.get(annotation.id);
+        const cutStyle = cutEdgeStyle(clip);
 
         if (width < MIN_INTERACTIVE_WIDTH && !isSelected && !isBound && editingInputId !== annotation.id) {
           // Inert: clicks fall through to the bare spectrogram, where a sliver
@@ -442,6 +461,7 @@ const AnnotationOverlay: React.FC<AnnotationOverlayProps> = ({
                 border: `1px solid ${styleVars.borderColor}`,
                 backgroundColor: styleVars.bgColor,
                 opacity: hideLabels ? 0.2 : 1,
+                ...cutStyle,
               }}
             />
           );
@@ -482,6 +502,7 @@ const AnnotationOverlay: React.FC<AnnotationOverlayProps> = ({
                    zIndex: isSelected || isMulti ? 20 : 10,
                    opacity: hideLabels ? 0.2 : 1,
                    transition: 'opacity 80ms ease-out',
+                   ...cutStyle,
                }}
                onMouseEnter={() => onAnnotationMouseEnter(annotation.id)}
                onMouseLeave={onAnnotationMouseLeave}
@@ -518,8 +539,8 @@ const AnnotationOverlay: React.FC<AnnotationOverlayProps> = ({
                    clickDownRef.current = { x: e.clientX, y: e.clientY, annotationId: annotation.id, pointerTime: getPointerTime(e) };
                }}
             >
-               {/* Left resize handle */}
-               <div
+               {/* Left resize handle (none where a subset cut the start off) */}
+               {!clip?.start && <div
                    className={`absolute left-0 top-0 bottom-0 w-2 z-10 flex items-center justify-center ${knifeArmed ? '' : 'cursor-ew-resize hover:bg-white/20'}`}
                    onMouseDown={(e) => {
                        if (knifeArmed || e.shiftKey) return; // bubble to the box: the Knife cuts here too, Shift selects
@@ -537,9 +558,9 @@ const AnnotationOverlay: React.FC<AnnotationOverlayProps> = ({
                    }}
                >
                    {width > 20 && <div className="w-[1px] h-3 bg-white/50" />}
-               </div>
-               {/* Right resize handle */}
-               <div
+               </div>}
+               {/* Right resize handle (none where a subset cut the end off) */}
+               {!clip?.end && <div
                    className={`absolute right-0 top-0 bottom-0 w-2 z-10 flex items-center justify-center ${knifeArmed ? '' : 'cursor-ew-resize hover:bg-white/20'}`}
                    onMouseDown={(e) => {
                        if (knifeArmed || e.shiftKey) return; // bubble to the box: the Knife cuts here too, Shift selects
@@ -555,7 +576,7 @@ const AnnotationOverlay: React.FC<AnnotationOverlayProps> = ({
                    }}
                >
                    {width > 20 && <div className="w-[1px] h-3 bg-white/50" />}
-               </div>
+               </div>}
 
                {/* When editing (pencil or new empty annotation): show an input.
                    Otherwise: show a read-only span with ellipsis truncation.
@@ -604,7 +625,7 @@ const AnnotationOverlay: React.FC<AnnotationOverlayProps> = ({
 
                {/* Hover highlight: a very light wash over the box. */}
                {isHovered && (
-                 <div className="absolute inset-0 rounded pointer-events-none bg-white/10" />
+                 <div className="absolute inset-0 rounded pointer-events-none bg-white/10" style={cutStyle} />
                )}
 
                {/* Pencil icon — appears on hover for Custom annotations only, click to focus text input */}

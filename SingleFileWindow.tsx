@@ -409,6 +409,7 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
       filePanel: null,
       toolPalette: null,
       multiSelection: null,
+      annotationBounds: null,
     },
     handlers: NO_PROJECT_LIVE_HANDLERS,
   });

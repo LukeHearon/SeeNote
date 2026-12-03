@@ -45,6 +45,8 @@ export interface LiveSnapshot {
   selection: Selection | null;
   /** Several annotations Shift-selected (from / to blank): their shared length, or null when they differ. Null when not multi-selecting. */
   multiSelection: { duration: number | null } | null;
+  /** The bound annotation's own stored bounds (source time), which the from / to / dur fields show instead of the selection's. Null when no annotation is bound. */
+  annotationBounds: Selection | null;
   /** The unit actually in force — already resolved through effectiveTimeUnit. */
   timeDisplayUnit: TimeDisplayUnit;
   /** The unit the user picked, which may be 'datetime' on a startless track. */

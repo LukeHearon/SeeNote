@@ -112,3 +112,38 @@ describe('annotationToSource', () => {
     expect(annotationToSource(a, undefined, identityTimeline(100))).toBe(a);
   });
 });
+
+describe('clipped annotations', () => {
+  // Runs from hidden time (5) into the first span (10–12).
+  const startCut = ann('a', 5, 11);
+  // Runs from the second span (50–53) past its end into hidden time.
+  const endCut = ann('b', 52, 60);
+
+  it('reports which ends a cut hid', () => {
+    const { shown, clipped } = projectAnnotations([startCut, endCut, ann('whole', 10.5, 11)], tl);
+    expect(shown.map(a => [a.id, a.start, a.end])).toEqual([
+      ['a', 0, 1],
+      ['b', 4, 5],
+      ['whole', 0.5, 1],
+    ]);
+    expect(clipped.get('a')).toEqual({ start: true, end: false });
+    expect(clipped.get('b')).toEqual({ start: false, end: true });
+    expect(clipped.has('whole')).toBe(false);
+  });
+
+  it('reports nothing clipped on the identity timeline', () => {
+    expect(projectAnnotations([startCut], identityTimeline(100)).clipped.size).toBe(0);
+  });
+
+  it('keeps a cut-off start when only the end is resized', () => {
+    const [shown] = projectAnnotations([startCut], tl).shown;
+    const back = annotationToSource({ ...shown, end: 1.5 }, startCut, tl);
+    expect(back).toMatchObject({ start: 5, end: 11.5 });
+  });
+
+  it('keeps a cut-off end when only the start is resized', () => {
+    const [shown] = projectAnnotations([endCut], tl).shown;
+    const back = annotationToSource({ ...shown, start: 4.5 }, endCut, tl);
+    expect(back).toMatchObject({ start: 52.5, end: 60 });
+  });
+});

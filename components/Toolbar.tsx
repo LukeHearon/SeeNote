@@ -41,6 +41,8 @@ export interface ToolbarProps {
   onAnnotationBoundsChange?: (start: number, end: number) => void;
   /** Several annotations are Shift-selected: from / to blank, dur shows their shared length. */
   multiSelection?: { duration: number | null } | null;
+  /** The bound annotation's stored bounds (source time): from / to / dur show these, not the selection. */
+  annotationBounds?: Selection | null;
   onMultiDurationChange?: (duration: number) => void;
   showSettings?: boolean;
   onToggleSettings?: () => void;
@@ -111,6 +113,7 @@ function Toolbar({
   onBoundAnnotationChange,
   onAnnotationBoundsChange,
   multiSelection,
+  annotationBounds,
   onMultiDurationChange,
   showSettings,
   onToggleSettings,
@@ -297,6 +300,7 @@ function Toolbar({
               timeline={timeline}
               onApply={s => { onSelectionChange(s); onAnnotationBoundsChange?.(s.start, s.end); }}
               multiSelection={multiSelection}
+              annotationBounds={annotationBounds}
               onApplyMultiDuration={onMultiDurationChange}
             />
           </>

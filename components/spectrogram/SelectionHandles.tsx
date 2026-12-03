@@ -18,6 +18,9 @@ interface SelectionHandlesProps {
   // Live pps — see ContentScale in useScrollTransformLayer.
   pixelsPerSecondRef: React.MutableRefObject<number>;
   onBeginResize: (side: 'start' | 'end') => void;
+  // Ends that can't be dragged: the bound annotation's ends a subset cut off.
+  // The line still marks where the selection stops; there is just no handle.
+  fixedEdges?: { start: boolean; end: boolean };
 }
 
 // Render selection region handles (draggable). Render-only — interaction logic
@@ -37,6 +40,7 @@ const SelectionHandles: React.FC<SelectionHandlesProps> = ({
   pixelsPerSecond,
   pixelsPerSecondRef,
   onBeginResize,
+  fixedEdges,
 }) => {
   const layer = useScrollTransformLayer(scrollSync, scrollLeftRef, undefined, {
     livePpsRef: pixelsPerSecondRef,
@@ -60,7 +64,9 @@ const SelectionHandles: React.FC<SelectionHandlesProps> = ({
       {activeSelection && [
         { side: 'start' as const, x: activeSelection.start * pixelsPerSecond - layer.anchor },
         { side: 'end' as const, x: activeSelection.end * pixelsPerSecond - layer.anchor },
-      ].map(({ side, x }) => (
+      ].map(({ side, x }) => fixedEdges?.[side] ? (
+        <BoundaryLine key={side} x={x} />
+      ) : (
         // 1px white line with a slightly wider invisible hit area
         <div
           key={side}

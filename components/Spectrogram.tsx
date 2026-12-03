@@ -37,6 +37,9 @@ import { useAltHeld } from '../hooks/useAltHeld';
 import { spectrogramView } from '../copy/ui';
 import ContextMenu from './ContextMenu';
 import KnifeIcon from './icons/KnifeIcon';
+import type { ClippedEdges } from '../utils/annotationProjection';
+
+const NO_CLIPPED_EDGES: ReadonlyMap<string, ClippedEdges> = new Map();
 
 interface SpectrogramProps {
   chunkCache: MultiTierSpectrogramCache | null;
@@ -69,6 +72,9 @@ interface SpectrogramProps {
    * Defaults to the identity, i.e. no subset.
    */
   annotationToSource?: (annotation: Annotation) => Annotation;
+  // Annotations a subset cut short, by id: which ends lie off screen. Drawn
+  // cut off, with no handle at a cut end.
+  clippedAnnotationEdges?: ReadonlyMap<string, ClippedEdges>;
   selectedAnnotationId: string | null;
   /**
    * Annotations Shift-selected together (two or more, else empty). Each draws
@@ -191,6 +197,7 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
   zoomSec,
   annotations,
   annotationToSource,
+  clippedAnnotationEdges = NO_CLIPPED_EDGES,
   selectedAnnotationId,
   multiSelectedIds = NO_IDS,
   onShiftSelectAnnotation,
@@ -1184,6 +1191,7 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
            layeredAnnotations={layeredAnnotations}
            annotations={annotations}
            annotationToSource={annotationToSource}
+           clippedEdges={clippedAnnotationEdges}
            selectedAnnotationId={selectedAnnotationId}
            multiSelectedIds={multiSelectedIds}
            onShiftSelectAnnotation={onShiftSelectAnnotation}
@@ -1232,6 +1240,7 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
            pixelsPerSecond={pixelsPerSecond}
            pixelsPerSecondRef={pixelsPerSecondRef}
            onBeginResize={setResizingSelectionHandle}
+           fixedEdges={boundAnnotationId ? clippedAnnotationEdges.get(boundAnnotationId) : undefined}
          />
 
          {/* Single boundary line for a handle being dragged on an annotation

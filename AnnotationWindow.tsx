@@ -377,7 +377,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
   // must keep naming it whatever the view is showing) but drawn and dragged in
   // display time. See utils/annotationProjection.ts for why the return trip
   // isn't simply the inverse.
-  const { shown: displayAnnotations, hidden: hiddenAnnotations } = useMemo(
+  const { shown: displayAnnotations, hidden: hiddenAnnotations, clipped: clippedAnnotationEdges } = useMemo(
     () => projectAnnotations(annotations, timeline),
     [annotations, timeline],
   );
@@ -392,6 +392,13 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
     (displayed: Annotation) => annotationToSource(displayed, annotationsById.get(displayed.id), timeline),
     [annotationsById, timeline],
   );
+  // The bound annotation's stored bounds, for the toolbar's from / to / dur:
+  // they report the annotation, not the selection bound to it, which a subset
+  // can cut short.
+  const boundAnnotationBounds = useMemo(() => {
+    const a = boundAnnotationId ? annotationsById.get(boundAnnotationId) : undefined;
+    return a ? { start: a.start, end: a.end } : null;
+  }, [boundAnnotationId, annotationsById]);
   const handleDisplayAnnotationsChange = useCallback(
     (displayed: Annotation[]) => setAnnotations(toSourceAnnotations(displayed)),
     [toSourceAnnotations, setAnnotations],
@@ -1219,8 +1226,10 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
   }, [multiIdsRaw, displayAnnotations]);
   // Their shared length, for the toolbar's dur field (null when they differ).
   const multiSelection = useMemo(
-    () => multiSelectedIds.length ? { duration: commonDuration(displayAnnotations, multiSelectedIds) } : null,
-    [multiSelectedIds, displayAnnotations],
+    // Their true lengths, read off the stored annotations: one cut off by a
+    // subset is longer than its box.
+    () => multiSelectedIds.length ? { duration: commonDuration(annotations, multiSelectedIds) } : null,
+    [multiSelectedIds, annotations],
   );
   // A real selection region supersedes the set (a drag, a click, Shift+arrows);
   // so does moving to another track.
@@ -1406,6 +1415,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
         expandAction: fileTreeExpandAction,
       },
       multiSelection,
+      annotationBounds: boundAnnotationBounds,
       toolPalette: {
         tools: annotationTools,
         activeToolKey,
@@ -1685,6 +1695,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
                onSelectionChange={handleSelectionChange}
                onAnnotationBoundsChange={handleToolbarAnnotationBoundsChange}
                multiSelection={multiSelection}
+               annotationBounds={boundAnnotationBounds}
                onMultiDurationChange={handleToolbarMultiDuration}
                onBoundAnnotationChange={setBoundAnnotationId}
                showSettings={showSettings}
@@ -1714,6 +1725,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
                 zoomSec={zoomSec}
                 annotations={displayAnnotations}
                 annotationToSource={displayAnnotationToSource}
+                clippedAnnotationEdges={clippedAnnotationEdges}
                 selectedAnnotationId={selectedAnnotationId}
                 multiSelectedIds={multiSelectedIds}
                 onShiftSelectAnnotation={handleShiftSelectAnnotation}

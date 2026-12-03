@@ -36,6 +36,13 @@ export interface SelectionTimeFieldsProps {
    */
   multiSelection?: { duration: number | null } | null;
   onApplyMultiDuration?: (duration: number) => void;
+  /**
+   * The bound annotation's own bounds, in SOURCE time, or null when no
+   * annotation is bound. The fields show these rather than the selection: a
+   * subset can cut an annotation short, and the selection bound to it then
+   * covers only the part on screen. A typed dur keeps this true start.
+   */
+  annotationBounds?: Selection | null;
 }
 
 /**
@@ -58,14 +65,17 @@ export function SelectionTimeFields({
   onApply,
   multiSelection = null,
   onApplyMultiDuration,
+  annotationBounds = null,
 }: SelectionTimeFieldsProps) {
   // Memoised in the identity case so it isn't a fresh object per render.
   const fallbackTimeline = useMemo(() => identityTimeline(duration), [duration]);
   const tl = timeline ?? fallbackTimeline;
 
   // Shown in source time; the duration is axis-independent (nothing is
-  // stretched, only cut), so it needs no conversion.
-  const region = (selection ? sourceIntervalOf(tl, selection.start, selection.end) : null) ?? { start: 0, end: 0 };
+  // stretched, only cut), so it needs no conversion. A bound annotation shows
+  // its own bounds, which a subset may have cut the selection short of.
+  const bounds = selection ? annotationBounds : null;
+  const region = bounds ?? (selection ? sourceIntervalOf(tl, selection.start, selection.end) : null) ?? { start: 0, end: 0 };
   const multi = multiSelection !== null;
   const has = !!selection;
   // Allow editing when paused and no selection, to create one from the playhead.
@@ -115,8 +125,11 @@ export function SelectionTimeFields({
       } else if (!isNaN(dur)) {
         const anchor = selection ? selection.start : (!isPlaying ? currentTimeStore.get() : null);
         // Same span clamp a drag gets, so a typed length can't run past the
-        // end of its segment.
-        if (anchor !== null) apply(anchor, tl.clampToSpanOfDisplay(anchor, anchor + dur));
+        // end of its segment. A bound annotation's length counts from its true
+        // start, which may lie off screen before the selection's.
+        const hiddenLead = bounds && selection ? Math.max(0, sourceIntervalOf(tl, selection.start, selection.end).start - bounds.start) : 0;
+        // A length that ends inside that off-screen part can't be shown, so it is not applied.
+        if (anchor !== null && dur > hiddenLead) apply(anchor, tl.clampToSpanOfDisplay(anchor, anchor + dur - hiddenLead));
       }
     } else {
       const parsed = parseTimestamp(raw, datetimeMode ? { start: trackStartDate!, duration: tl.sourceDuration } : null);

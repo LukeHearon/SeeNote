@@ -13,7 +13,7 @@ import type { SubsetTimelineApi } from './useSubsetTimeline';
 
 type WindowSnapshot = Pick<LiveSnapshot,
   'isBuffering' | 'timeDisplayUnit' | 'selectedTimeDisplayUnit' | 'trackStartMs' | 'dateTimeFormat'
-  | 'canGoPrevAnnotation' | 'canGoNextAnnotation' | 'buzzdetectAvailable' | 'filePanel' | 'toolPalette' | 'multiSelection'>;
+  | 'canGoPrevAnnotation' | 'canGoNextAnnotation' | 'buzzdetectAvailable' | 'filePanel' | 'toolPalette' | 'multiSelection' | 'annotationBounds'>;
 
 type WindowHandlers = Pick<LiveHandlers,
   'toggleFileExpandCollapse' | 'toggleFileFilter' | 'toggleBuzzdetectFilter'

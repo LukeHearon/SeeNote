@@ -8,6 +8,7 @@ import { bindAnnotationToHotkey, annotationMatchingTool } from '../utils/bindAnn
 import type { Timeline } from '../utils/subsetTimeline';
 import { splitAnnotation } from '../utils/annotationSplit';
 import { withDuration } from '../utils/multiAnnotationEdit';
+import { annotationToSource } from '../utils/annotationProjection';
 
 interface AnnotationCommandsParams {
   annotations: Annotation[];
@@ -277,15 +278,17 @@ export function useAnnotationCommands({
   const boundResizeDraftRef = useRef<{ trackPath: string | null; list: Annotation[] } | null>(null);
   const resizeBoundAnnotationTo = useCallback((sel: Selection | null) => {
     if (!boundAnnotationId || !sel) return;
-    const src = selectionToSource(sel);
     const draft = boundResizeDraftRef.current;
     const base = draft && draft.trackPath === trackPathRef.current ? draft.list : annotations;
+    // Through annotationToSource, not a plain conversion: an end the selection
+    // didn't move keeps its stored bound, which matters when that end was cut
+    // off by a subset and lies in hidden time.
     const next = base.map(a =>
-      a.id === boundAnnotationId ? { ...a, start: src.start, end: src.end } : a
+      a.id === boundAnnotationId ? annotationToSource({ ...a, start: sel.start, end: sel.end }, a, timeline) : a
     );
     boundResizeDraftRef.current = { trackPath: trackPathRef.current, list: next };
     setAnnotations(next);
-  }, [boundAnnotationId, annotations, selectionToSource, setAnnotations]);
+  }, [boundAnnotationId, annotations, timeline, setAnnotations]);
   const commitBoundAnnotationResize = useCallback(() => {
     const draft = boundResizeDraftRef.current;
     boundResizeDraftRef.current = null;
@@ -329,13 +332,18 @@ export function useAnnotationCommands({
 
   // The toolbar's dur field while several annotations are selected: every one
   // takes the typed length, anchored on its start (it grows or shrinks at its
-  // end), held inside its own span like a drag is.
+  // end), held inside its own span like a drag is. The length is the true one:
+  // a start cut off by a subset still counts, though it lies off screen.
   const handleToolbarMultiDuration = useCallback((dur: number) => {
     if (multiSelectedIds.length === 0 || !(dur > 0)) return;
     handleAnnotationsCommit(withDuration(annotations, new Set(multiSelectedIds), dur, a => {
       const ds = timeline.toDisplay(a.start);
-      const de = Math.min(timeline.clampToSpanOfDisplay(ds, ds + dur), displayDuration);
-      return selectionToSource({ start: ds, end: Math.max(ds, de) }).end;
+      // How much of the annotation lies in hidden time before its shown start.
+      const hiddenLead = Math.max(0, timeline.toSource(ds) - a.start);
+      const de = Math.min(timeline.clampToSpanOfDisplay(ds, ds + dur - hiddenLead), displayDuration);
+      // Shorter than the hidden lead: the end falls in the cut too.
+      if (de <= ds) return a.start + dur;
+      return selectionToSource({ start: ds, end: de }).end;
     }));
   }, [multiSelectedIds, annotations, timeline, displayDuration, selectionToSource, handleAnnotationsCommit]);
 
