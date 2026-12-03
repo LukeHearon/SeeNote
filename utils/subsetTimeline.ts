@@ -203,6 +203,22 @@ export function identityTimeline(sourceDuration: number): Timeline {
 }
 
 /**
+ * Whether two timelines map time identically: same kind, same source length,
+ * same kept spans. Rebuilding a timeline from data that was only re-read (a
+ * running analysis streaming its results in) gives a new object for the same
+ * axis, and a timeline swap stops playback and recenters the view, so callers
+ * keep the old object when this says nothing changed.
+ */
+export function sameTimeline(a: Timeline, b: Timeline): boolean {
+  if (a === b) return true;
+  if (a.identity !== b.identity || a.sourceDuration !== b.sourceDuration || a.spans.length !== b.spans.length) {
+    return false;
+  }
+  return a.spans.every((s, i) =>
+    s.srcStart === b.spans[i].srcStart && s.srcEnd === b.spans[i].srcEnd && s.dispStart === b.spans[i].dispStart);
+}
+
+/**
  * Display-time positions of the cuts between contiguous spans — the seams a
  * subset timeline splices together. Empty for the identity timeline (nothing
  * was cut) or a single-span subset (nothing to seam). Consecutive spans abut

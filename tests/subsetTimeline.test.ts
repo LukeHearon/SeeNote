@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   identityTimeline,
   buildSubsetTimeline,
+  sameTimeline,
   displayOfNearestKept,
   projectIntervalToDisplay,
   segmentJoins,
@@ -289,5 +290,18 @@ describe('displayOfNearestKept', () => {
     expect(displayOfNearestKept(far, 20)).toBe(10);  // nearer the first → its end
     expect(displayOfNearestKept(far, 80)).toBe(10);  // nearer the second → its start
     expect(far.spans[1].dispStart).toBe(10);
+  });
+});
+
+describe('sameTimeline', () => {
+  it('matches a rebuilt identity timeline of the same length, and not another length', () => {
+    expect(sameTimeline(identityTimeline(100), identityTimeline(100))).toBe(true);
+    expect(sameTimeline(identityTimeline(100), identityTimeline(101))).toBe(false);
+  });
+  it('compares a subset\'s kept spans', () => {
+    const a = buildSubsetTimeline([{ start: 1, end: 2 }, { start: 5, end: 8 }], 100);
+    expect(sameTimeline(a, buildSubsetTimeline([{ start: 1, end: 2 }, { start: 5, end: 8 }], 100))).toBe(true);
+    expect(sameTimeline(a, buildSubsetTimeline([{ start: 1, end: 2 }, { start: 5, end: 9 }], 100))).toBe(false);
+    expect(sameTimeline(a, identityTimeline(100))).toBe(false);
   });
 });

@@ -3,7 +3,7 @@ import { BuzzdetectData, Selection, VideoMode } from '../types';
 import type { BuzzdetectApi } from './useBuzzdetect';
 import { subsetTimelineFor, subsetBuzzdetectData, subsetCriteriaFrom, type SubsetCriteria } from '../utils/buzzdetectSubset';
 import { subsetStats, type SubsetStats } from '../utils/buzzdetectStats';
-import { sourceIntervalOf, type Timeline } from '../utils/subsetTimeline';
+import { sameTimeline, sourceIntervalOf, type Timeline } from '../utils/subsetTimeline';
 
 const EMPTY_STRING_LIST: string[] = [];
 
@@ -100,10 +100,15 @@ export function useSubsetTimeline(
   }), [buzzdetectSubsetEnabled, buzzdetectSeriesMode, buzzdetectSubsetThresholds, buzzdetectThresholds,
       buzzdetectMinDetectionRate, buzzdetectBinWidthOverride, buzzdetectData, buzzdetectSubsetBuffer]);
 
-  const timeline = useMemo(
-    () => subsetTimelineFor(buzzdetectData, subsetCriteria, duration),
-    [buzzdetectData, subsetCriteria, duration],
-  );
+  // The same object for the same axis: new data that cuts the track the same
+  // way (always so with the subset off) must not count as a timeline change,
+  // which would stop playback and recenter the view (useTimelineSwap).
+  const lastTimelineRef = useRef<Timeline | null>(null);
+  const timeline = useMemo(() => {
+    const next = subsetTimelineFor(buzzdetectData, subsetCriteria, duration);
+    const prev = lastTimelineRef.current;
+    return prev && sameTimeline(prev, next) ? prev : (lastTimelineRef.current = next);
+  }, [buzzdetectData, subsetCriteria, duration]);
   const displayDuration = timeline.duration;
   const subsetActive = subsetCriteria !== null;
   const subsetEmpty = subsetActive && buzzdetectData !== null && timeline.spans.length === 0;
