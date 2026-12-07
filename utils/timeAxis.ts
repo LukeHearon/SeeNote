@@ -137,56 +137,86 @@ export function rulerLabelAlign(timeline: Timeline): 'left' | 'center' {
 }
 
 /**
+ * A non-negative decimal number, optionally with comma thousands separators
+ * ("4,600.02"). Commas are only accepted in groups of three, so a decimal comma
+ * ("4,5") is refused rather than misread as 45.
+ */
+const NUM = String.raw`(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.?\d+)`;
+const num = (s: string) => parseFloat(s.replace(/,/g, ''));
+
+/**
  * Inverse of formatRulerTime's "1h15m00s" style labels. Accepts any subset of
- * the h/m/s components ("1h10m", "1h10s", "0h3m01s", "45s"), each optional but
- * at least one required, with an optional leading "-" (for selDur, which can
- * be negative). Returns null if `raw` isn't in this form — callers fall back
- * to plain-seconds/colon parsing for those.
+ * the h/m/s components ("1h10m", "1h10s", "0h3m01s", "45s", "4,600.02s"), each
+ * optional but at least one required, with optional spaces between them
+ * ("1h 10m", "45 s") and an optional leading "-" (for selDur, which can be
+ * negative). Returns null if `raw` isn't in this form — callers fall back to
+ * plain-seconds/colon parsing for those.
  */
 export function parseHMS(raw: string): number | null {
   const s = raw.trim();
-  const m = s.match(/^(-)?(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m)?(?:(\d+(?:\.\d+)?)s)?$/i);
+  const m = s.match(new RegExp(String.raw`^(-)?\s*(?:(${NUM})\s*h\s*)?(?:(${NUM})\s*m\s*)?(?:(${NUM})\s*s)?$`, 'i'));
   if (!m) return null;
   const [, neg, h, mi, sec] = m;
   if (h === undefined && mi === undefined && sec === undefined) return null;
-  const total = parseFloat(h ?? '0') * 3600 + parseFloat(mi ?? '0') * 60 + parseFloat(sec ?? '0');
+  const total = num(h ?? '0') * 3600 + num(mi ?? '0') * 60 + num(sec ?? '0');
   return neg ? -total : total;
 }
 
 /**
- * Parse a timestamp a user typed into a time field, in seconds.
+ * Parse an elapsed time in seconds, in any of the elapsed formats a time field
+ * shows or accepts: `hh:mm:ss(.ff)`, `mm:ss(.ff)`, h/m/s shorthand (see
+ * parseHMS), and plain seconds ("4600.02", "4,600.02"). A leading "-" is
+ * allowed. Returns null for anything else.
  *
- * Accepts, in this order: `hh:mm:ss(.ff)`, `mm:ss(.ff)`, h/m/s shorthand
- * (see parseHMS), and plain seconds. Returns null for anything else, and for
- * negatives — the one field that allows a negative value (selection duration)
- * parses with parseHMS directly rather than going through here.
- *
- * Shared by every time field so the accepted formats can't drift between the
- * toolbar and the copy of it embedded in the help guide.
- *
- * `datetime` puts the field in wall-clock mode: a datetime or bare clock time
- * is tried first and returned as an offset from the track's start, so "1:23"
- * means twenty-three past one rather than 83 seconds in. Everything above
- * still parses, so elapsed-time input keeps working in datetime mode.
+ * The selection-duration field uses this directly, since a duration can be
+ * negative; moments go through parseTimestamp.
  */
-export function parseTimestamp(
-  raw: string,
-  datetime?: { start: Date; duration: number } | null,
-): number | null {
+export function parseElapsed(raw: string): number | null {
   const s = raw.trim();
-  if (datetime) {
-    const asDatetime = parseDatetimeInput(s, datetime.start, datetime.duration);
-    if (asDatetime !== null) return asDatetime;
-  }
-  const hms = s.match(/^(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/);
-  if (hms) return parseInt(hms[1]) * 3600 + parseInt(hms[2]) * 60 + parseFloat(hms[3]);
-  const ms = s.match(/^(\d+):(\d{1,2}(?:\.\d+)?)$/);
-  if (ms) return parseInt(ms[1]) * 60 + parseFloat(ms[2]);
-  const shorthand = parseHMS(s);
-  if (shorthand !== null && shorthand >= 0) return shorthand;
+  const neg = s.startsWith('-');
+  const body = neg ? s.slice(1).trim() : s;
+  const sign = neg ? -1 : 1;
+  const hms = body.match(/^(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/);
+  if (hms) return sign * (parseInt(hms[1]) * 3600 + parseInt(hms[2]) * 60 + parseFloat(hms[3]));
+  const ms = body.match(/^(\d+):(\d{1,2}(?:\.\d+)?)$/);
+  if (ms) return sign * (parseInt(ms[1]) * 60 + parseFloat(ms[2]));
+  const shorthand = parseHMS(body);
+  if (shorthand !== null && !body.startsWith('-')) return sign * shorthand;
   // Anchored, so a string that merely *starts* with a number is rejected rather
   // than silently truncated — bare parseFloat turns "1:2:3:4" into 1, which used
   // to seek to one second instead of refusing a malformed timestamp.
-  if (/^\d*\.?\d+$/.test(s)) return parseFloat(s);
+  if (new RegExp(`^${NUM}$`).test(body)) return sign * num(body);
   return null;
+}
+
+/**
+ * Parse a timestamp a user typed into a time field, in seconds from the
+ * track's start. Every format parses whichever unit the field is showing, so
+ * seconds can be typed while HMS is shown and the other way round.
+ *
+ * Accepts every elapsed format (see parseElapsed). Returns null for anything
+ * else, and for negatives.
+ *
+ * `datetime`, given when the track's start time is known, also accepts a
+ * datetime (`2026-07-31 04:56:00`, `July 31, 4:56p`) or a clock time, returned
+ * as an offset from the track's start. Some input reads both ways — "1:23" is
+ * 83 seconds in, or twenty-three past one. `preferClock` (set while the field
+ * shows Date) decides: the clock reading wins when set, the elapsed one when not.
+ *
+ * Shared by every time field so the accepted formats can't drift between the
+ * toolbar and the copy of it embedded in the help guide.
+ */
+export function parseTimestamp(
+  raw: string,
+  datetime?: { start: Date; duration: number; preferClock?: boolean } | null,
+): number | null {
+  const s = raw.trim();
+  const asDatetime = () => (datetime ? parseDatetimeInput(s, datetime.start, datetime.duration) : null);
+  if (datetime?.preferClock) {
+    const t = asDatetime();
+    if (t !== null) return t;
+  }
+  const elapsed = parseElapsed(s);
+  if (elapsed !== null) return elapsed >= 0 ? elapsed : null;
+  return datetime?.preferClock ? null : asDatetime();
 }

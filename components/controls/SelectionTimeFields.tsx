@@ -3,7 +3,7 @@ import { Selection } from '../../types';
 import type { CurrentTimeStore } from '../../utils/currentTimeStore';
 import { clamp, formatTime, TimeDisplayUnit } from '../../utils/helpers';
 import { formatDateTime, maxDateTimeLength, DateTimeFormat } from '../../utils/datetimeDisplay';
-import { parseHMS, parseTimestamp } from '../../utils/timeAxis';
+import { parseElapsed, parseTimestamp } from '../../utils/timeAxis';
 import { Timeline, identityTimeline, displayOfNearestKept, sourceIntervalOf } from '../../utils/subsetTimeline';
 import { tooltips } from '../../copy/tooltips';
 import { useDraftField } from '../../hooks/useDraftField';
@@ -118,11 +118,10 @@ export function SelectionTimeFields({
     // selDur accepts negative values (the anchor is always selection.start /
     // the playhead), so it can't go through parseTimestamp, which rejects them.
     if (editing === 'selDur') {
-      const trimmed = raw.trim();
-      const dur = parseHMS(trimmed) ?? parseFloat(trimmed);
+      const dur = parseElapsed(raw);
       if (multi) {
-        if (!isNaN(dur) && dur > 0) onApplyMultiDuration?.(dur);
-      } else if (!isNaN(dur)) {
+        if (dur !== null && dur > 0) onApplyMultiDuration?.(dur);
+      } else if (dur !== null) {
         const anchor = selection ? selection.start : (!isPlaying ? currentTimeStore.get() : null);
         // Same span clamp a drag gets, so a typed length can't run past the
         // end of its segment. A bound annotation's length counts from its true
@@ -132,7 +131,7 @@ export function SelectionTimeFields({
         if (anchor !== null && dur > hiddenLead) apply(anchor, tl.clampToSpanOfDisplay(anchor, anchor + dur - hiddenLead));
       }
     } else {
-      const parsed = parseTimestamp(raw, datetimeMode ? { start: trackStartDate!, duration: tl.sourceDuration } : null);
+      const parsed = parseTimestamp(raw, trackStartDate ? { start: trackStartDate, duration: tl.sourceDuration, preferClock: datetimeMode } : null);
       if (parsed !== null) {
         const clamped = clamp(displayOfNearestKept(tl, parsed), 0, duration);
         // The edge that isn't being typed anchors the selection, exactly as it

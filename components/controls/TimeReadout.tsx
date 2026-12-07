@@ -83,7 +83,7 @@ export function TimeReadout({
   // position on the axis, so it goes to the nearest kept one — the same answer
   // clicking there gives.
   const draft = useDraftField((_, raw) => {
-    const parsed = parseTimestamp(raw, datetimeMode ? { start: trackStartDate!, duration: tl.sourceDuration } : null);
+    const parsed = parseTimestamp(raw, trackStartDate ? { start: trackStartDate, duration: tl.sourceDuration, preferClock: datetimeMode } : null);
     if (parsed !== null) onSeek(clamp(displayOfNearestKept(tl, parsed), 0, duration), true);
   });
 

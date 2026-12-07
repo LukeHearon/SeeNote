@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseTimestamp } from '../utils/timeAxis';
+import { parseElapsed, parseTimestamp } from '../utils/timeAxis';
 import { speedToSlider, sliderToSpeed, SPEED_MIN, SPEED_MAX } from '../utils/helpers';
 import { speedRangeFor } from '../components/Toolbar';
 
@@ -44,6 +44,56 @@ describe('parseTimestamp', () => {
   it('prefers the colon forms over plain float parsing', () => {
     // parseFloat('1:23') would silently yield 1 — the colon branch must win.
     expect(parseTimestamp('1:23')).toBe(83);
+  });
+
+  it('accepts comma thousands separators, spaces and a trailing s', () => {
+    expect(parseTimestamp('4,600.02s')).toBeCloseTo(4600.02);
+    expect(parseTimestamp('4,600.02')).toBeCloseTo(4600.02);
+    expect(parseTimestamp('1,234,567')).toBe(1234567);
+    expect(parseTimestamp('4600 s')).toBe(4600);
+    expect(parseTimestamp('1h 10m 5s')).toBe(4205);
+  });
+
+  it('refuses a decimal comma rather than misreading it', () => {
+    expect(parseTimestamp('4,5')).toBeNull();
+    expect(parseTimestamp('46,00')).toBeNull();
+  });
+
+  describe('with a known track start', () => {
+    const start = new Date(2026, 6, 31, 4, 0, 0);
+    const track = { start, duration: 7200 };
+
+    it('reads a full datetime in any unit', () => {
+      expect(parseTimestamp('2026-07-31 04:10:00', track)).toBe(600);
+      expect(parseTimestamp('2026-07-31 04:10:00', { ...track, preferClock: true })).toBe(600);
+    });
+
+    it('reads elapsed formats while Date is shown', () => {
+      const date = { ...track, preferClock: true };
+      expect(parseTimestamp('600', date)).toBe(600);
+      expect(parseTimestamp('10m', date)).toBe(600);
+      expect(parseTimestamp('4,600.02s', date)).toBeCloseTo(4600.02);
+    });
+
+    it('lets the shown unit settle a time that reads both ways', () => {
+      expect(parseTimestamp('4:10', track)).toBe(250);
+      expect(parseTimestamp('4:10', { ...track, preferClock: true })).toBe(600);
+    });
+  });
+});
+
+describe('parseElapsed', () => {
+  it('allows a leading minus in every format', () => {
+    expect(parseElapsed('-5')).toBe(-5);
+    expect(parseElapsed('-1:30')).toBe(-90);
+    expect(parseElapsed('-1h')).toBe(-3600);
+    expect(parseElapsed('-4,600.5')).toBe(-4600.5);
+  });
+
+  it('refuses trailing junk that parseFloat would truncate', () => {
+    expect(parseElapsed('12abc')).toBeNull();
+    expect(parseElapsed('1:2:3:4')).toBeNull();
+    expect(parseElapsed('--5')).toBeNull();
   });
 });
 
