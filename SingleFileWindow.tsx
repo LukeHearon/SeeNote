@@ -17,7 +17,7 @@ import TooltipLayer from './components/TooltipLayer';
 import { Selection, SpectrogramSettings, VideoMode } from './types';
 import { DEFAULT_SPECTROGRAM_SETTINGS, DEFAULT_ZOOM_SEC, DEFAULT_SPLIT_RATIO, DEFAULT_LEFT_PANEL_WIDTH, SIDEBAR_SECTION_NEURONS, isVideoFile } from './constants';
 import { basename } from './utils/helpers';
-import { buzzdetectTempDir, checkFileExists, openFileDialog } from './utils/tauriCommands';
+import { buzzdetectTempDir, checkFileExists, openFileDialog, removeFile } from './utils/tauriCommands';
 import { dirname } from './utils/projectPaths';
 import { useBuzzdetectRun } from './hooks/useBuzzdetectRun';
 import { runResultPaths } from './utils/buzzdetectAnalysis';
@@ -183,11 +183,37 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
     addLog,
   });
   const [buzzdetectChoiceOpen, setBuzzdetectChoiceOpen] = useState(false);
-  const handleAnalyzeBuzzdetect = useCallback(() => {
+  // buzzdetect skips a file whose finished results are already in the output
+  // folder, so a new analysis there has to clear them first. Ask before that.
+  const [replaceResultsPath, setReplaceResultsPath] = useState<string | null>(null);
+  const startAnalysis = useCallback(async () => {
     setBuzzdetectChoiceOpen(false);
+    const complete = buzzdetectRunTarget ? runResultPaths(buzzdetectRunTarget).complete : null;
+    if (complete && await checkFileExists(complete).catch(() => false)) {
+      setReplaceResultsPath(complete);
+      return;
+    }
     setBuzzdetectEnabled(true);
     buzzdetectRun.analyze();
-  }, [buzzdetectRun, setBuzzdetectEnabled]);
+  }, [buzzdetectRun, buzzdetectRunTarget, setBuzzdetectEnabled]);
+  const handleAnalyzeBuzzdetect = startAnalysis;
+  const confirmReplaceResults = useCallback(async () => {
+    const complete = replaceResultsPath;
+    setReplaceResultsPath(null);
+    if (!complete || !buzzdetectRunTarget) return;
+    try {
+      // The partial file goes too: it may be from other settings, and a run
+      // would resume it.
+      await removeFile(complete);
+      await removeFile(runResultPaths(buzzdetectRunTarget).partial);
+    } catch (err) {
+      addLog(`Could not remove the old buzzdetect results: ${err}`, 'error');
+      return;
+    }
+    setBuzzdetectFile(cur => (cur === complete ? null : cur));
+    setBuzzdetectEnabled(true);
+    buzzdetectRun.analyze();
+  }, [replaceResultsPath, buzzdetectRunTarget, buzzdetectRun, setBuzzdetectEnabled, addLog]);
 
   // Pick a CSV and load it. Every import opens the panel, including a replace:
   // an import that leaves nothing visible reads as a failure.
@@ -554,6 +580,18 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
         />
       )}
 
+      {replaceResultsPath && (
+        <ConfirmDialog
+          title={singleFileWindow.replaceResultsTitle}
+          message={singleFileWindow.replaceResultsMessage(basename(replaceResultsPath))}
+          onDismiss={() => setReplaceResultsPath(null)}
+          actions={[
+            { label: singleFileWindow.buzzdetectChoiceCancel, onClick: () => setReplaceResultsPath(null) },
+            { label: singleFileWindow.replaceResultsConfirm, onClick: confirmReplaceResults, tone: 'danger' },
+          ]}
+        />
+      )}
+
       {buzzdetectError && (
         <MessageDialog
           title={singleFileWindow.importBuzzdetectErrorTitle}
@@ -723,7 +761,7 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
                 onSelectionChange={handleSelectionChange}
                 onBoundAnnotationChange={setBoundAnnotationId}
                 onSeek={seek}
-                analysis={<AnalyzeControls run={buzzdetectRun} results={buzzdetectResults} onOpenSettings={() => setShowAppSettings(true)} />}
+                analysis={<AnalyzeControls run={{ ...buzzdetectRun, analyze: startAnalysis }} results={buzzdetectResults} onOpenSettings={() => setShowAppSettings(true)} />}
               />
             ),
           } : null}
