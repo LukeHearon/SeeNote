@@ -201,6 +201,10 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
     const complete = replaceResultsPath;
     setReplaceResultsPath(null);
     if (!complete || !buzzdetectRunTarget) return;
+    // Unload first: the panel re-reads its file, and would hit the deleted one.
+    setBuzzdetectFile(null);
+    setBuzzdetectSubsetEnabled(false);
+    await new Promise(r => setTimeout(r, 0));
     try {
       // The partial file goes too: it may be from other settings, and a run
       // would resume it.
@@ -210,10 +214,9 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
       addLog(`Could not remove the old buzzdetect results: ${err}`, 'error');
       return;
     }
-    setBuzzdetectFile(cur => (cur === complete ? null : cur));
     setBuzzdetectEnabled(true);
     buzzdetectRun.analyze();
-  }, [replaceResultsPath, buzzdetectRunTarget, buzzdetectRun, setBuzzdetectEnabled, addLog]);
+  }, [replaceResultsPath, buzzdetectRunTarget, buzzdetectRun, setBuzzdetectEnabled, setBuzzdetectSubsetEnabled, addLog]);
 
   // Pick a CSV and load it. Every import opens the panel, including a replace:
   // an import that leaves nothing visible reads as a failure.
