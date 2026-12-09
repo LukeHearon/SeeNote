@@ -642,7 +642,10 @@ export const singleFileWindow = {
   get buzzdetectChoiceNeedsSettings() { return getOverride('ui.singleFileWindow.buzzdetectChoiceNeedsSettings') ?? "To analyze this file, first choose your analysis settings."; },
   get buzzdetectChoiceSettings() { return getOverride('ui.singleFileWindow.buzzdetectChoiceSettings') ?? "Settings…"; },
   get replaceResultsTitle() { return getOverride('ui.singleFileWindow.replaceResultsTitle') ?? "Replace the existing results?"; },
-  replaceResultsMessage: (name: string) => getOverride('ui.singleFileWindow.replaceResultsMessage') ?? `${name} already holds finished results for this file. Analyzing again deletes it and writes new results.`,
+  replaceResultsMessage: (kind: 'complete' | 'partial') => getOverride('ui.singleFileWindow.replaceResultsMessage')
+    ?? (kind === 'complete'
+      ? "This file already has finished results. Analyzing again deletes them and writes new results."
+      : "This file has unfinished results for different neurons, which a new analysis can't continue. Analyzing deletes them and starts over."),
   get replaceResultsConfirm() { return getOverride('ui.singleFileWindow.replaceResultsConfirm') ?? "Delete and analyze"; },
   get buzzdetectChoiceOpen() { return getOverride('ui.singleFileWindow.buzzdetectChoiceOpen') ?? "Open existing results…"; },
   get buzzdetectChoiceAnalyze() { return getOverride('ui.singleFileWindow.buzzdetectChoiceAnalyze') ?? "Analyze"; },

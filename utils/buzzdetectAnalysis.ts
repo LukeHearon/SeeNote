@@ -244,3 +244,17 @@ export function runResultPaths(t: BuzzdetectRunTarget): { complete: string; part
   const base = `${t.dirOut.replace(/[/\\]+$/, '')}/${t.file.replace(/\.[^./\\]*$/, '')}`;
   return { complete: `${base}_buzzdetect.csv`, partial: `${base}_buzzpart.csv` };
 }
+
+const stripActivation = (name: string) => name.replace(/^activation_/, '');
+
+/**
+ * Whether an unfinished results file can be resumed by a run with these
+ * classes. buzzdetect appends new rows to the partial file under the header
+ * it already has, so a run with other classes would write misaligned columns.
+ * Compared without the `activation_` prefix, which the reader may have trimmed.
+ */
+export function partialMatchesClasses(neurons: string[], classesOut: string[]): boolean {
+  const have = new Set(neurons.map(stripActivation));
+  const want = new Set(classesOut.map(stripActivation));
+  return have.size === want.size && [...want].every(c => have.has(c));
+}

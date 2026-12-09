@@ -12,6 +12,8 @@ export interface BuzzdetectRunApi {
   problem: string | null;
   /** No analysis settings chosen yet (no model): the first thing to fix. */
   needsSettings: boolean;
+  /** The classes a run would output, after any manifest lock; null with no settings. */
+  classesOut: string[] | null;
   running: boolean;
   stopping: boolean;
   /** 0–1 once the engine has opened the file; null before. */
@@ -214,6 +216,7 @@ export function useBuzzdetectRun({
   return {
     problem,
     needsSettings: !settings?.modelname,
+    classesOut: settings?.classesOut ?? null,
     running: !!current,
     stopping: !!current?.stopping,
     fraction: current ? progressFraction(current.progress) : null,
