@@ -4,6 +4,7 @@ import {
   ANNOTATION_TOOLS_RELATIVE_DIR,
   resolveAnnotationToolsDir,
   makeCustomTool,
+  relabelAnnotations,
   assembleTools,
   buildHotkeyMap,
   mergeImportedTools,
@@ -183,5 +184,28 @@ describe('diffToolFolders', () => {
     const ops = diffToolFolders([pt('1', 'a')], [pt('2', 'a')]);
     expect(ops.creates).toEqual([pt('2', 'a')]);
     expect(ops.deletes).toEqual(['a']);
+  });
+});
+
+describe('relabelAnnotations', () => {
+  const tools = [
+    { key: '0', text: 'Custom', color: '#ffffff' },
+    { key: '1', text: 'Bee', color: '#111111' },
+  ];
+  const list = [
+    { id: 'a', start: 0, end: 1, text: 'Bee', color: '#111111' },
+    { id: 'b', start: 1, end: 2, text: 'x', color: '#ffffff' },
+    { id: 'c', start: 2, end: 3, text: 'y', color: '#ffffff' },
+  ];
+  const ids = new Set(['a', 'b']);
+
+  it('gives every listed annotation the typed Custom label and color', () => {
+    const next = relabelAnnotations(list, ids, 'wasp', tools);
+    expect(next.map(a => [a.text, a.color])).toEqual([['wasp', '#ffffff'], ['wasp', '#ffffff'], ['y', '#ffffff']]);
+  });
+
+  it("adopts a matching tool's spelling and color", () => {
+    const next = relabelAnnotations(list, ids, 'bee', tools);
+    expect(next[1]).toMatchObject({ text: 'Bee', color: '#111111' });
   });
 });

@@ -170,8 +170,9 @@ export function useAnnotationCommands({
           handleAnnotationsCommit(updated);
           setActiveToolKey(key);
           enterAnnotationToolLayer();
-          if (isCustom && targetIds.length === 1) {
-              setTimeout(() => spectrogramRef.current?.focusAnnotationInput(targetIds[0]), 0);
+          // One editor names them all (see AnnotationLabelInput's groupIds).
+          if (isCustom) {
+              setTimeout(() => spectrogramRef.current?.focusAnnotationInput(...targetIds), 0);
           }
       } else if (activeToolKey === null && selection !== null) {
           addToolAnnotation(tool, selection);
