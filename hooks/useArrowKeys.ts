@@ -4,7 +4,7 @@ import { clamp } from '../utils/helpers';
 import { rampVelocityPx, scrubTarget } from '../utils/arrowScrub';
 import { ExtendGesture, extendGestureFor, spanBetween } from '../utils/selectionExtend';
 import { useHotkeys } from './useHotkeys';
-import { addWindowListener } from '../utils/windowRegistry';
+import { addWindowListener, requestFrame } from '../utils/windowRegistry';
 
 /** Idle time after the last arrow movement before the gesture counts as finished. */
 const SETTLE_MS = 400;
@@ -88,7 +88,7 @@ export function useArrowKeys({
   const isPlayingRef = useRef(isPlaying);
   isPlayingRef.current = isPlaying;
 
-  type Ramp = { dir: -1 | 1; extend: boolean; raf: number; repeats: number; lastKeyAt: number };
+  type Ramp = { dir: -1 | 1; extend: boolean; cancelFrame: () => void; repeats: number; lastKeyAt: number };
   const rampRef = useRef<Ramp | null>(null);
   const gestureRef = useRef<ExtendGesture | null>(null);
   const settleTimerRef = useRef<number | null>(null);
@@ -169,7 +169,7 @@ export function useArrowKeys({
 
   const stopRamp = useCallback(() => {
     if (!rampRef.current) return;
-    cancelAnimationFrame(rampRef.current.raf);
+    rampRef.current.cancelFrame();
     rampRef.current = null;
     scheduleSettle();
   }, [scheduleSettle]);
@@ -184,7 +184,7 @@ export function useArrowKeys({
     // rescheduling. Without that identity check a tick from a superseded ramp
     // overwrites the live ramp's frame handle, leaving a loop nothing holds a
     // handle to — a playhead that keeps panning after every key is up.
-    const ramp: Ramp = { dir, extend, raf: 0, repeats: 0, lastKeyAt: performance.now() };
+    const ramp: Ramp = { dir, extend, cancelFrame: () => {}, repeats: 0, lastKeyAt: performance.now() };
     const tick = () => {
       if (rampRef.current !== ramp) return;
       const now = performance.now();
@@ -197,10 +197,10 @@ export function useArrowKeys({
       last = now;
       const velocity = rampVelocityPx((now - heldStart) / 1000);
       if (velocity > 0) movePixels(dir, extend, velocity * dt);
-      if (rampRef.current === ramp) ramp.raf = requestAnimationFrame(tick);
+      if (rampRef.current === ramp) ramp.cancelFrame = requestFrame(tick);
     };
     rampRef.current = ramp;
-    ramp.raf = requestAnimationFrame(tick);
+    ramp.cancelFrame = requestFrame(tick);
   }, [stopRamp, movePixels]);
 
   const onArrow = useCallback((e: KeyboardEvent, dir: -1 | 1, extend: boolean) => {

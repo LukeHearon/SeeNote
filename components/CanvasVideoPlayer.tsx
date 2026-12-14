@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { requestFrame } from '../utils/windowRegistry';
 import type { VideoFrameSource } from '../utils/VideoFrameSource';
 
 interface CanvasVideoPlayerProps {
@@ -43,7 +44,7 @@ export default function CanvasVideoPlayer({ frameSource, getFrameTime, onDebugLo
     }
     onDebugLog?.('[canvasvp] rAF loop starting');
 
-    let rAF: number | null = null;
+    let cancelFrame: (() => void) | null = null;
     let lastW = 0;
     let lastH = 0;
     let ticks = 0;
@@ -65,13 +66,13 @@ export default function CanvasVideoPlayer({ frameSource, getFrameTime, onDebugLo
       }
       frameSource.drawAt(ctx, getFrameTime());
       ticks++;
-      rAF = requestAnimationFrame(tick);
+      cancelFrame = requestFrame(tick);
     };
-    rAF = requestAnimationFrame(tick);
+    cancelFrame = requestFrame(tick);
 
     return () => {
       ro.disconnect();
-      if (rAF !== null) cancelAnimationFrame(rAF);
+      cancelFrame?.();
       onDebugLog?.(`[canvasvp] rAF loop stopped after ${ticks} ticks`);
     };
   }, [frameSource, getFrameTime, onDebugLog]);

@@ -195,7 +195,7 @@ Quick reference for agents. One phrase per file.
 - `utils/projectForm.ts` — project form values ↔ ProjectSettings, plus required-field checks
 - `utils/appSettings.ts` — resolving app-wide settings against legacy per-project values; single-file settings merge
 - `utils/fileTreeBuild.ts` — builds FileTree's folder tree from flat path lists
-- `utils/windowRegistry.ts` — the windows the UI is drawn into (main + popouts); `addWindowListener` attaches a global listener to all of them. Use it, not `window.addEventListener`, for anything that must hear a popped-out panel (hotkeys, drags, click-outside)
+- `utils/windowRegistry.ts` — the windows the UI is drawn into (main + popouts); `addWindowListener` attaches a global listener to all of them. Use it, not `window.addEventListener`, for anything that must hear a popped-out panel (hotkeys, drags, click-outside); `requestFrame` is the matching `requestAnimationFrame`, for drawing that must continue while the main window is covered
 - `utils/dragSession.ts` — window-level mousemove/mouseup drag session with cancel
 - `utils/dirDialogs.ts` — directory picker that opens near an existing path
 - `utils/videoUrl.ts` — the URL a `<video>` element plays a file from (asset:// on macOS/Windows, local HTTP loopback on Linux)

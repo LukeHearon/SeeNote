@@ -43,7 +43,7 @@ import { tooltips } from '../copy/tooltips';
 import { useNonPassiveWheel } from '../hooks/useNonPassiveWheel';
 import { startDragSession } from '../utils/dragSession';
 import { renderStrip, StripParams, MIN_UNIT_BOUNDARY_PX } from './buzzdetect/stripPainter';
-import { addWindowListener } from '../utils/windowRegistry';
+import { addWindowListener, requestFrame } from '../utils/windowRegistry';
 
 // Above this many visible bins, average them into groups to keep the drawn
 // polyline near this point count instead of a scratchy per-bin path.
@@ -836,14 +836,14 @@ export default function BuzzdetectPanel({
   }), []);
 
   useEffect(() => {
-    let raf: number;
+    let cancelFrame: () => void;
     const tick = () => {
       if (drawDirtyRef.current) { drawRef.current(); drawDirtyRef.current = false; }
       if (overlayDirtyRef.current) { drawOverlayRef.current(); overlayDirtyRef.current = false; }
-      raf = requestAnimationFrame(tick);
+      cancelFrame = requestFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    cancelFrame = requestFrame(tick);
+    return () => cancelFrame();
   }, []);
 
   // Keep canvases sized to the drawing area.

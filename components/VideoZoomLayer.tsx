@@ -15,7 +15,7 @@ import {
   type Rect,
   type Viewport,
 } from '../utils/videoZoom';
-import { addWindowListener } from '../utils/windowRegistry';
+import { addWindowListener, requestFrame } from '../utils/windowRegistry';
 
 interface VideoZoomLayerProps {
   viewport: Viewport;
@@ -193,7 +193,7 @@ export default function VideoZoomLayer({
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    let raf = 0;
+    let cancelFrame = () => {};
     const dpr = window.devicePixelRatio || 1;
     const tick = () => {
       const w = Math.floor(miniW * dpr);
@@ -203,10 +203,10 @@ export default function VideoZoomLayer({
         canvas.height = h;
       }
       drawThumbnail(ctx, w, h);
-      raf = requestAnimationFrame(tick);
+      cancelFrame = requestFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    cancelFrame = requestFrame(tick);
+    return () => cancelFrame();
   }, [zoomed, drawThumbnail, miniW, miniH]);
 
   const panFromMini = useCallback(

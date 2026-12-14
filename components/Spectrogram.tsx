@@ -8,6 +8,7 @@ import type { TimeDisplayUnit } from '../utils/helpers';
 import { spanBetween } from '../utils/selectionExtend';
 import { timeToX, centerScrollLeft, reconcileZoomProp } from '../utils/viewportTransform';
 import { syncCanvasBitmap, onDprChange } from '../utils/canvasDpr';
+import { requestFrame } from '../utils/windowRegistry';
 import {
   Timeline,
   identityTimeline,
@@ -384,7 +385,7 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
     }
   }, [pencilClickedId]);
 
-  const requestRef = useRef<number | null>(null);
+  const cancelFrameRef = useRef<(() => void) | null>(null);
 
   // The chunk-rendering buffer pools and incremental-scroll state now live in
   // useChunkRenderer (called below); only the dirty flag + function pointers
@@ -951,11 +952,11 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
         pub.containerWidth = containerWidthRef.current;
         onViewportChangeRef.current?.({ ...pub });
       }
-      requestRef.current = requestAnimationFrame(tick);
+      cancelFrameRef.current = requestFrame(tick);
     };
-    requestRef.current = requestAnimationFrame(tick);
+    cancelFrameRef.current = requestFrame(tick);
     return () => {
-      if (requestRef.current) cancelAnimationFrame(requestRef.current);
+      cancelFrameRef.current?.();
     };
   }, []);
 
