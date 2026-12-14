@@ -6,6 +6,7 @@ import {
   annotationFileContent, persistAnnotations, persistAnnotationsIfChanged, persistMergedWithDisk,
   recallDiskContent, rememberDiskContent, resolveFlushTarget,
 } from '../utils/annotationPersist';
+import { withTrackPresence } from '../utils/trackPresence';
 import { registerExitFlusher } from '../utils/exitFlush';
 import { getLocalSyncStatus } from '../utils/tauriCommands';
 import { setMergeAnnotations } from '../utils/projectCommands';
@@ -149,6 +150,9 @@ export function useAnnotationLoad({
         // a load, which sees exactly the list just read.
         const result = await persistAnnotationsIfChanged(savedAnnotPath, annotations, decimals);
         if (result === 'unchanged') return;
+        // Before the status check below: it waits on the repo lock, which a
+        // background fetch or sync can hold for seconds.
+        setAnnotatedFiles(prev => withTrackPresence(prev, savedTrackPath, result));
         const cfg = projectRef.current;
         if (cfg?.settings.gitSync) {
           // Numerical (canonical record-set) comparison against HEAD, not a
@@ -163,12 +167,6 @@ export function useAnnotationLoad({
             if (savedTrackPath === trackPathRef.current) setHasLocalChanges(true);
           }
         }
-        setAnnotatedFiles(prev => {
-          const next = new Set(prev);
-          if (result === 'cleared') next.delete(savedTrackPath);
-          else next.add(savedTrackPath);
-          return next;
-        });
       } catch (err) {
         addLog(`Auto-save error: ${err}`, 'error');
       }

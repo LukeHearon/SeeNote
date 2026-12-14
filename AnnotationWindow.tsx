@@ -1017,6 +1017,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
     trackPathRef,
     loadedAnnotationsRef,
     ioGate,
+    setAnnotatedFiles,
     addLog,
   });
   useEffect(() => { flushPendingAutosaveRef.current = flushPendingAutosave; }, [flushPendingAutosave]);

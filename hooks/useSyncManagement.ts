@@ -4,6 +4,7 @@ import { syncProject, pullProject, getLocalSyncStatus, fetchRemoteStatus, type S
 import { readSyncToken } from '../utils/gitSync';
 import { persistAnnotations, resolveFlushTarget, whenWritesSettled } from '../utils/annotationPersist';
 import type { AnnotationIoGate } from '../utils/annotationIoGate';
+import { withTrackPresence } from '../utils/trackPresence';
 import { DEFAULT_OUTPUT_ROUNDING_DECIMALS, DEFAULT_AUTO_PULL_REMOTE_CHANGES } from '../constants';
 import { resolveAnnotatorName } from '../utils/appSettings';
 import { loadAppSettings } from './useAppSettings';
@@ -40,6 +41,7 @@ interface UseSyncManagementArgs {
   // Counts a running sync (and the reload after it) as work a track switch must
   // wait out. See utils/annotationIoGate.ts.
   ioGate: AnnotationIoGate;
+  setAnnotatedFiles: React.Dispatch<React.SetStateAction<Set<string>>>;
   addLog: (msg: string, type?: 'info' | 'error') => void;
 }
 
@@ -56,6 +58,7 @@ export function useSyncManagement({
   trackPathRef,
   loadedAnnotationsRef,
   ioGate,
+  setAnnotatedFiles,
   addLog,
 }: UseSyncManagementArgs) {
   const [syncing, setSyncing] = useState(false);
@@ -108,8 +111,11 @@ export function useSyncManagement({
       // The track AND the list come from one read of the snapshot — see
       // resolveFlushTarget for why pairing them from separate refs deleted files.
       const target = resolveFlushTarget(loadedAnnotationsRef.current, trackPathRef.current, getAnnotationPath);
-      if (target) {
-        await persistAnnotations(target.annotPath, target.annotations, projectRef.current.settings.outputRoundingDecimals ?? DEFAULT_OUTPUT_ROUNDING_DECIMALS);
+      const track = trackPathRef.current;
+      if (target && track) {
+        const result = await persistAnnotations(target.annotPath, target.annotations, projectRef.current.settings.outputRoundingDecimals ?? DEFAULT_OUTPUT_ROUNDING_DECIMALS);
+        // The cancelled autosave would have updated the file pane; do it here.
+        setAnnotatedFiles(prev => withTrackPresence(prev, track, result));
       }
     }
     await whenWritesSettled();
