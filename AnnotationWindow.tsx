@@ -713,7 +713,10 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
     setBoundAnnotationId(null);
     setDebugLogs([]);
     setTrackPath(absolutePath);
-    // Reset playhead to beginning of track
+    // Reset playhead to beginning of track. Stop the outgoing playback first, or
+    // its next time update (during the awaits below) moves the playhead back.
+    engineRef.current?.pause();
+    videoEngineRef.current?.pause();
     currentTimeRef.current = 0;
     currentTimeStoreRef.current.set(0);
     // Reset undo/redo history for new track
