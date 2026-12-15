@@ -1,8 +1,8 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { VideoFrameSource, canUseFrameSource } from '../utils/VideoFrameSource';
-import { toAssetUrl } from '../utils/tauriCommands';
+import { openVideoByteSource } from '../utils/tauriCommands';
 import { VideoMode, Selection } from '../types';
-import { Timeline, sourceIntervalOf } from '../utils/subsetTimeline';
+import { Timeline, sourceIntervalOf, sourceRangesAround, sourceRangesForDisplayRange } from '../utils/subsetTimeline';
 
 /** Longest stretch of video decoded before play starts (see prerollVideo). */
 const PREROLL_MAX_SEC = 2;
@@ -76,17 +76,24 @@ export function useVideoFrameSource({
   // Only the first PREROLL_MAX_SEC is awaited: a long selection in Accurate
   // mode otherwise held the spinner until every frame was decoded (and held
   // them all in memory). The rolling prefetch takes over from `end`.
+  //
+  // DISPLAY time in, like everything else the transport holds. The first
+  // PREROLL_MAX_SEC of playback can cross subset joins, so the window maps to
+  // one source range per kept span it touches — all decoded before play starts.
+  // videoPrefetchEndRef (the rolling prefetch's buffer edge) is display time too.
   const prerollVideo = useCallback(async (startSec: number, endSec?: number): Promise<void> => {
     const source = frameSourceRef.current;
     if (!source) return;
-    const fileEnd = durationRef.current || startSec + PREROLL_MAX_SEC;
-    const end = Math.min(endSec ?? fileEnd, startSec + PREROLL_MAX_SEC, fileEnd);
+    const timeline = timelineRef?.current;
+    const dispDur = (timeline ? timeline.duration : durationRef.current) || startSec + PREROLL_MAX_SEC;
+    const end = Math.min(endSec ?? dispDur, startSec + PREROLL_MAX_SEC, dispDur);
+    const ranges = timeline ? sourceRangesForDisplayRange(timeline, startSec, end) : [{ start: startSec, end }];
     const t0 = performance.now();
-    addLog(`[preroll] start ${startSec.toFixed(3)}-${end.toFixed(3)}s`);
-    try { await source.ensureRange(startSec, end, 'prerollVideo'); } catch { /* canvas shows stale frame on error */ }
+    addLog(`[preroll] start ${startSec.toFixed(3)}-${end.toFixed(3)}s (${ranges.length} source range(s))`);
+    try { await source.ensureRanges(ranges, 'prerollVideo'); } catch { /* canvas shows stale frame on error */ }
     addLog(`[preroll] done in ${(performance.now() - t0).toFixed(0)}ms`);
     videoPrefetchEndRef.current = end;
-  }, [addLog, durationRef]);
+  }, [addLog, durationRef, timelineRef]);
 
   // Tear down frame source on unmount — VideoFrame handles hold GPU memory.
   useEffect(() => () => {
@@ -105,7 +112,7 @@ export function useVideoFrameSource({
   // canvas would go dark with no decoder. The track itself doesn't need to be
   // reloaded — only the frame source.
   //
-  // Callers pass the EFFECTIVE video mode (AnnotationWindow forces 'off' under a
+  // Callers pass the EFFECTIVE video mode (useSubsetTimeline's override under a
   // subset), so opening from anywhere else would bypass that override — as well
   // as the expectedTrack guard and onDecoderUnsupported below — and race this
   // effect for ownership of frameSourceRef.
@@ -121,7 +128,6 @@ export function useVideoFrameSource({
 
     if (wantsFrameSource && !has) {
       if (openingTrackRef.current === trackPath) return;  // already opening this one
-      const url = toAssetUrl(trackPath);
       const expectedTrack = trackPath;
       const gen = ++openGenRef.current;
       openingTrackRef.current = trackPath;
@@ -134,9 +140,15 @@ export function useVideoFrameSource({
               if (trackPathRef.current === expectedTrack && gen === openGenRef.current) setFrameSourceDecodeError(true);
             },
           });
-          await source.open(url);
+          await source.open(await openVideoByteSource(expectedTrack));
           if (gen !== openGenRef.current || trackPathRef.current !== expectedTrack) { source.close(); return; }
           openingTrackRef.current = null;
+          // Keep resident what the next stretch of PLAYBACK visits — under a
+          // subset, kept spans scattered across the file rather than a straight
+          // window. Reads the ref on every eviction, so it follows the timeline.
+          if (timelineRef) {
+            source.setRetainPolicy((ph, before, after) => sourceRangesAround(timelineRef.current, ph, before, after));
+          }
           frameSourceRef.current = source;
           setFrameSourceVersion(v => v + 1);
           if (videoMode === 'accurate') {

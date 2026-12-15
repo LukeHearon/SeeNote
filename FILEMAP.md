@@ -81,7 +81,8 @@ Quick reference for agents. One phrase per file.
 - `components/VideoPlayer.tsx` — presentational `<video>` element (Fast / Mixed-without-selection); transport driven externally by VideoElementEngine
 - `components/CanvasVideoPlayer.tsx` — frame-accurate canvas renderer driven by VideoFrameSource (Accurate / Mixed-with-selection); draws the cached frame ≤ current media time
 - `utils/VideoElementEngine.ts` — playback transport backed by a `<video>` element playing its own audio (Fast mode); mirrors the AudioEngine interface
-- `utils/VideoFrameSource.ts` — decodes individual video frames via canvas for spectrogram alignment
+- `utils/VideoFrameSource.ts` — frame-accurate decoder (WebCodecs) and frame cache for the canvas path; reads only the sample table up front, then each decode's frame bytes on demand
+- `utils/mp4Boxes.ts` — byte-level MP4 helpers for that: top-level box scan (find `moov` without loading the file), read batching, segment merging
 - `utils/videoZoom.ts` — zoom math: marquee → viewport transform, pan clamping
 
 ## Audio / spectrogram

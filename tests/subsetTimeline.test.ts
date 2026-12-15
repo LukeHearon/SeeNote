@@ -8,6 +8,7 @@ import {
   segmentJoins,
   minSegmentDuration,
   sourceIntervalOf,
+  sourceRangesAround,
 } from '../utils/subsetTimeline';
 
 describe('identityTimeline', () => {
@@ -303,5 +304,28 @@ describe('sameTimeline', () => {
     expect(sameTimeline(a, buildSubsetTimeline([{ start: 1, end: 2 }, { start: 5, end: 8 }], 100))).toBe(true);
     expect(sameTimeline(a, buildSubsetTimeline([{ start: 1, end: 2 }, { start: 5, end: 9 }], 100))).toBe(false);
     expect(sameTimeline(a, identityTimeline(100))).toBe(false);
+  });
+});
+
+describe('sourceRangesAround', () => {
+  it('is the straight window on the identity timeline', () => {
+    expect(sourceRangesAround(identityTimeline(100), 50, 2, 30)).toEqual([{ start: 48, end: 80 }]);
+  });
+
+  it('keeps the kept spans the next stretch of playback visits, wherever they sit', () => {
+    // Spans: [10,12) → d[0,2), [50,53) → d[2,5), [90,95) → d[5,10)
+    const tl = buildSubsetTimeline([{ start: 10, end: 12 }, { start: 50, end: 53 }, { start: 90, end: 95 }], 100);
+    const ranges = sourceRangesAround(tl, 11, 1, 6); // d=1 → display window [0, 7)
+    expect(ranges.length).toBe(3);
+    expect(ranges[0].start).toBeCloseTo(10); expect(ranges[0].end).toBeCloseTo(12);
+    expect(ranges[1].start).toBeCloseTo(50); expect(ranges[1].end).toBeCloseTo(53);
+    expect(ranges[2].start).toBeCloseTo(90); expect(ranges[2].end).toBeCloseTo(92);
+  });
+
+  it('anchors a playhead in cut-out time to the nearest kept span', () => {
+    const tl = buildSubsetTimeline([{ start: 10, end: 12 }, { start: 50, end: 53 }], 100);
+    const ranges = sourceRangesAround(tl, 48, 0, 1); // nearest kept: start of [50,53)
+    expect(ranges).toHaveLength(1);
+    expect(ranges[0].start).toBeCloseTo(50); expect(ranges[0].end).toBeCloseTo(51);
   });
 });

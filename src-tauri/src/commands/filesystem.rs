@@ -229,6 +229,57 @@ pub async fn check_file_exists(path: String) -> Result<bool, String> {
     Ok(p.is_file())
 }
 
+/// Largest range `read_video_range` returns in one call.
+const MAX_VIDEO_RANGE_BYTES: u64 = 64 * 1024 * 1024;
+
+fn require_video_path(p: &std::path::Path) -> Result<(), String> {
+    if classify_ext(p).1 {
+        Ok(())
+    } else {
+        Err(format!("not a video file: '{}'", p.display()))
+    }
+}
+
+/// Bytes [offset, offset + length) of `p`, clipped to the end of the file.
+pub(crate) fn read_file_range(p: &std::path::Path, offset: u64, length: u64) -> Result<Vec<u8>, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    if length > MAX_VIDEO_RANGE_BYTES {
+        return Err(format!("range of {length} bytes exceeds the {MAX_VIDEO_RANGE_BYTES}-byte limit"));
+    }
+    let mut f = std::fs::File::open(p).map_err(|e| e.to_string())?;
+    let size = f.metadata().map_err(|e| e.to_string())?.len();
+    if offset >= size {
+        return Ok(Vec::new());
+    }
+    let n = length.min(size - offset) as usize;
+    f.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
+    let mut buf = vec![0u8; n];
+    f.read_exact(&mut buf).map_err(|e| e.to_string())?;
+    Ok(buf)
+}
+
+/// Random access into a video file for the frame-accurate decoder
+/// (`utils/VideoFrameSource.ts`), which reads the sample table and then only
+/// the bytes of the frames it decodes — never the whole file. Returned as raw
+/// bytes (an ArrayBuffer on the JS side), not JSON.
+#[tauri::command]
+pub async fn read_video_range(path: String, offset: u64, length: u64) -> Result<tauri::ipc::Response, String> {
+    let p = std::path::PathBuf::from(path);
+    require_video_path(&p)?;
+    let buf = tauri::async_runtime::spawn_blocking(move || read_file_range(&p, offset, length))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(buf))
+}
+
+/// Size in bytes of a video file (see `read_video_range`).
+#[tauri::command]
+pub async fn video_file_size(path: String) -> Result<u64, String> {
+    let p = std::path::Path::new(&path);
+    require_video_path(p)?;
+    std::fs::metadata(p).map(|m| m.len()).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn remove_file(path: String) -> Result<(), String> {
     let p = std::path::Path::new(&path);
@@ -309,6 +360,32 @@ pub async fn apply_copy_overrides(overrides_json: String) -> Result<String, Stri
 mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
+
+    // ── read_file_range ───────────────────────────────────────────────────────
+
+    #[test]
+    fn read_file_range_reads_and_clips() {
+        let dir = std::env::temp_dir().join(format!("seenote_range_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("clip.mp4");
+        std::fs::write(&f, (0u8..100).collect::<Vec<u8>>()).unwrap();
+        assert_eq!(read_file_range(&f, 10, 5).unwrap(), vec![10, 11, 12, 13, 14]);
+        // Clipped at end of file.
+        assert_eq!(read_file_range(&f, 98, 10).unwrap(), vec![98, 99]);
+        // Past the end: empty, not an error.
+        assert!(read_file_range(&f, 100, 10).unwrap().is_empty());
+        // Over the per-call cap.
+        assert!(read_file_range(&f, 0, MAX_VIDEO_RANGE_BYTES + 1).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn require_video_path_rejects_non_video() {
+        assert!(require_video_path(Path::new("a/b.mp4")).is_ok());
+        assert!(require_video_path(Path::new("a/b.MOV")).is_ok());
+        assert!(require_video_path(Path::new("a/notes.txt")).is_err());
+        assert!(require_video_path(Path::new("a/song.mp3")).is_err());
+    }
 
     // ── classify_ext ──────────────────────────────────────────────────────────
     //

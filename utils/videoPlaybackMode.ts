@@ -66,3 +66,19 @@ export function displayVideoMode(
 export function isFilterAvailable(isAudioTrack: boolean, videoMode: VideoMode): boolean {
   return isAudioTrack || videoMode !== 'fast';
 }
+
+/**
+ * The video mode in effect while a buzzdetect subset is on. The subset timeline
+ * jumps between distant parts of the file, which only the canvas path can
+ * follow: it is driven by the AudioEngine (which plays the subset) and decodes
+ * the next kept span ahead of the playhead. The <video> element plays straight
+ * through the file with its own audio, so Fast — and Mixed, which uses the
+ * element until there's a selection — become Accurate. Files without a frame
+ * source (WEBM etc.) have no canvas path, so their video is off under a subset,
+ * as is Off itself. Outside a subset the user's mode stands.
+ */
+export function subsetVideoMode(mode: VideoMode, subsetActive: boolean, frameSourceCapable: boolean): VideoMode {
+  if (!subsetActive) return mode;
+  if (mode === 'off' || !frameSourceCapable) return 'off';
+  return 'accurate';
+}

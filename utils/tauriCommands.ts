@@ -1,6 +1,7 @@
 import { invoke, convertFileSrc, Channel } from '@tauri-apps/api/core';
 import { BuzzdetectData } from '../types';
 import type { BuzzdetectAnalysisSettings } from '../types';
+import type { ByteSource } from './mp4Boxes';
 
 // ── Types returned by Rust ────────────────────────────────────────────────────
 
@@ -298,6 +299,21 @@ export const takePendingOpenFile = (): Promise<string | null> =>
  * are served under a different scheme), tripping WebView2's URL safety check. */
 export const toAssetUrl = (absolutePath: string): string =>
   convertFileSrc(absolutePath);
+
+/** Random access to a video file's bytes, for VideoFrameSource: it reads the
+ *  sample table, then only the bytes of frames it decodes — never the whole
+ *  file (see `read_video_range` in commands/filesystem.rs). */
+export async function openVideoByteSource(path: string): Promise<ByteSource> {
+  const size = await invoke<number>('video_file_size', { path });
+  return {
+    size,
+    read: async (offset: number, length: number) => {
+      const len = Math.max(0, Math.min(length, size - offset));
+      if (len === 0) return new Uint8Array(0);
+      return new Uint8Array(await invoke<ArrayBuffer>('read_video_range', { path, offset, length: len }));
+    },
+  };
+}
 
 /** Linux-only alternative to `toAssetUrl` for <video>/<audio> element `src`.
  * WebKitGTK's GStreamer media pipeline (`webkitwebsrc`, used for real

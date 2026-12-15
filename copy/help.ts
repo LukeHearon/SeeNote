@@ -256,7 +256,7 @@ export const help = {
     get li_cross() { return getOverride('help.subset.li_cross') ?? "**Nothing crosses a seam.** Two segments that abut on screen are not adjacent in the file, so a selection or an annotation cannot span both — drags stop at the segment edge, on the spectrogram and on the buzzdetect panel."; },
     get li_selectall() { return getOverride('help.subset.li_selectall') ?? "**`{mod}+A` selects the segment** holding the playhead, rather than the whole track."; },
     get li_bins() { return getOverride('help.subset.li_bins') ?? "**Bins are clipped to their segment.** Where a bin is wider than the segment it lands in, its band, its hover highlight and what a click selects all stop at the edge — the time beyond it is a different part of the file."; },
-    get li_video() { return getOverride('help.subset.li_video') ?? "**Video is off while subset.** The picture cannot follow a timeline that jumps between distant parts of the file, so video tracks play their audio through the same path audio tracks do. Your video-mode preference is left as you set it and comes back when the subset goes off."; },
+    get li_video() { return getOverride('help.subset.li_video') ?? "**Video runs in Accurate mode while subset.** Only the frame-accurate picture can follow a timeline that jumps between distant parts of the file: it decodes the next detections ahead of the playhead, so the picture is ready when playback crosses a cut. Fast and Mixed switch to Accurate while the subset is on; Off stays off, and formats without frame-accurate playback (such as WEBM) show no video under a subset. Your video-mode preference is left as you set it and comes back when the subset goes off."; },
   },
 
   transport: {

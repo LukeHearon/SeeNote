@@ -1,5 +1,6 @@
 import { useMemo, useRef, type MutableRefObject } from 'react';
 import { BuzzdetectData, Selection, VideoMode } from '../types';
+import { subsetVideoMode } from '../utils/videoPlaybackMode';
 import type { BuzzdetectApi } from './useBuzzdetect';
 import { subsetTimelineFor, subsetBuzzdetectData, subsetCriteriaFrom, type SubsetCriteria } from '../utils/buzzdetectSubset';
 import { subsetStats, type SubsetStats } from '../utils/buzzdetectStats';
@@ -42,10 +43,11 @@ export interface SubsetTimelineApi {
   /** The activations re-expressed on the display axis, keeping only the kept frames. */
   displayBuzzdetectData: BuzzdetectData | null;
   /**
-   * Video is turned off outright while a subset is on: the picture can't follow
-   * a timeline that jumps between distant parts of the file without stalling on
-   * every join. The user's own videoMode preference is left untouched — this
-   * only overrides what's in effect right now.
+   * The video mode in effect. While a subset is on, video runs on the canvas
+   * path (Accurate), the only one that can follow a timeline jumping between
+   * distant parts of the file — or is off for files without a frame source. See
+   * subsetVideoMode. The user's own videoMode preference is left untouched —
+   * this only overrides what's in effect right now.
    */
   effectiveVideoMode: VideoMode;
   // Mirrors for callbacks and rAF loops that must not re-bind on every threshold nudge.
@@ -80,6 +82,8 @@ export function useSubsetTimeline(
   buzzdetect: BuzzdetectApi,
   duration: number,
   videoMode: VideoMode,
+  /** Whether the open track can use the canvas (VideoFrameSource) path. */
+  frameSourceCapable: boolean,
 ): SubsetTimelineApi {
   const {
     buzzdetectData, buzzdetectSubsetEnabled, buzzdetectSubsetThresholds, buzzdetectThresholds,
@@ -150,7 +154,7 @@ export function useSubsetTimeline(
   const displayDurationRef = useRef(displayDuration);
   displayDurationRef.current = displayDuration;
 
-  const effectiveVideoMode: VideoMode = subsetActive ? 'off' : videoMode;
+  const effectiveVideoMode: VideoMode = subsetVideoMode(videoMode, subsetActive, frameSourceCapable);
   const effectiveVideoModeRef = useRef(effectiveVideoMode);
   effectiveVideoModeRef.current = effectiveVideoMode;
 

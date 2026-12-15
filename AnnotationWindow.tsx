@@ -39,6 +39,7 @@ import { useAnnotationTools } from './hooks/useAnnotationTools';
 import { useImportAnnotations } from './hooks/useImportAnnotations';
 import { useFileNavigation } from './hooks/useFileNavigation';
 import { useVideoFrameSource } from './hooks/useVideoFrameSource';
+import { canUseFrameSource } from './utils/VideoFrameSource';
 import { usePlaybackTransport } from './hooks/usePlaybackTransport';
 import { useArrowKeys } from './hooks/useArrowKeys';
 import { useShiftSweep } from './hooks/useShiftSweep';
@@ -385,7 +386,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
   // ── Subset mode ─────────────────────────────────────────────────────────────
   // The timeline the palette's subset cuts, and everything read off it. Identity
   // (the whole file) whenever the subset is off. See hooks/useSubsetTimeline.ts.
-  const subset = useSubsetTimeline(buzzdetect, duration, videoMode);
+  const subset = useSubsetTimeline(buzzdetect, duration, videoMode, !!trackPath && !isAudioTrack && canUseFrameSource(trackPath));
   const {
     timeline, displayDuration,
     subsetGrainSec, subsetSourceRanges,

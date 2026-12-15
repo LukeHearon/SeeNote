@@ -28,6 +28,7 @@ import { useWindowLiveHost, NO_PROJECT_LIVE_HANDLERS } from './hooks/useWindowLi
 import { usePanelLayout } from './hooks/usePanelLayout';
 import { useBandPassFilter } from './hooks/useBandPassFilter';
 import { useVideoFrameSource } from './hooks/useVideoFrameSource';
+import { canUseFrameSource } from './utils/VideoFrameSource';
 import { usePlaybackTransport } from './hooks/usePlaybackTransport';
 import { useArrowKeys } from './hooks/useArrowKeys';
 import { useShiftSweep } from './hooks/useShiftSweep';
@@ -135,7 +136,7 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
     onLoadError: msg => { setBuzzdetectFile(null); setBuzzdetectError(msg); },
   });
   const { buzzdetectEnabled, setBuzzdetectEnabled, setBuzzdetectSubsetEnabled, toggleBuzzdetectSubset } = buzzdetect;
-  const subset = useSubsetTimeline(buzzdetect, duration, videoMode);
+  const subset = useSubsetTimeline(buzzdetect, duration, videoMode, !!filePath && !isAudioTrack && canUseFrameSource(filePath));
   const {
     timeline, displayDuration,
     subsetGrainSec, subsetSourceRanges,
