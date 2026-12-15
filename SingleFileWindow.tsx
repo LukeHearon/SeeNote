@@ -3,7 +3,8 @@ import { Activity, ArrowLeft, Bug, HelpCircle, Settings, X } from 'lucide-react'
 import { resolveVideoElementUrl } from './utils/videoUrl';
 import Spectrogram, { SpectrogramHandle } from './components/Spectrogram';
 import { useChunkCacheVersion } from './hooks/useChunkCacheVersion';
-import DebugConsole, { type DebugLog } from './components/DebugConsole';
+import DebugConsole from './components/DebugConsole';
+import { useDebugLog } from './hooks/useDebugLog';
 import { HelpHighlightHost } from './components/HelpHighlightHost';
 import TransportToolbar from './components/TransportToolbar';
 import TrackColumn from './components/TrackColumn';
@@ -100,11 +101,7 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
   useEffect(() => { isAudioTrackRef.current = isAudioTrack; }, [isAudioTrack]);
 
   const [showDebug, setShowDebug] = useState(false);
-  const [debugLogs, setDebugLogs] = useState<DebugLog[]>([]);
-  const addLog = useCallback((msg: string, type: 'info' | 'error' = 'info') => {
-    const time = new Date().toLocaleTimeString();
-    setDebugLogs(prev => [...prev, { time, msg, type }]);
-  }, []);
+  const { debugLogs, addLog } = useDebugLog();
 
   const activationStack = useActivationStack();
 
@@ -329,7 +326,7 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
   const viewportStoreRef = useRef(createViewportStore());
 
   const {
-    frameSourceRef, frameSourceVersion, frameSourceDecodeError,
+    frameSourceRef, frameSourceVersion, frameSourceDecodeError, frameSourceUnavailable,
     videoPrefetchEndRef, videoPrefetchBusyRef, preZoomExtentRef, prerollVideo,
   } = useVideoFrameSource({
     // Effective, not preferred: a subset closes the frame source outright.
@@ -354,7 +351,7 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
     isPlaying, isBuffering,
     playheadLocked,
     timeDisplayUnit, fallbackTimeDisplayUnit,
-    engineRef, currentTimeRef, currentTimeStoreRef,
+    engineRef, videoEngineRef, currentTimeRef, currentTimeStoreRef,
     togglePlay, seek, clearSelectionEnd, bindSelectionEnd, getMediaTime, attachVideoElement,
   } = transport;
   const getFrameTime = useSourceFrameTime(timelineRef, getMediaTime);
@@ -379,11 +376,10 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
   const filter = useBandPassFilter({
     project: bandPassProjectRef.current,
     engineRef,
+    videoEngineRef,
     activationStack,
     prevProjectIdRef,
     updateProjectPreferences: async () => undefined,
-    isAudioTrack,
-    videoMode: effectiveVideoMode,
   });
   const {
     filterToolActive, setFilterToolActive, bandPassFilter, setBandPassFilter,
@@ -663,6 +659,8 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
                 frameSource: frameSourceRef.current,
                 frameSourceVersion,
                 frameSourceDecodeError,
+                frameSourceUnavailable,
+                timelineIsIdentity: timeline.identity,
                 isAudioTrack,
                 videoSrc,
                 isProcessing,
@@ -670,7 +668,7 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
                 getFrameTime,
                 onDebugLog: addLog,
                 onDurationChange: setDuration,
-                videoMode,
+                videoMode: effectiveVideoMode,
                 hasSelection: selection !== null,
                 onVideoModeChange: setVideoMode,
                 onVideoElement: attachVideoElement,

@@ -8,6 +8,7 @@ pub mod credentials;
 pub mod diagnostics;
 pub mod filesystem;
 pub mod git_sync;
+pub mod media_protocol;
 pub mod projects;
 pub mod shared;
 pub mod updater;

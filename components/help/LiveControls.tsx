@@ -94,7 +94,6 @@ function useDemoState(): { snapshot: LiveSnapshot; set: (patch: Partial<LiveSnap
     canGoNextAnnotation: true,
     playheadLocked: false,
     filterToolActive: false,
-    filterUnavailable: false,
     filterEnabled: true,
     filterStrength: 0.6,
     bandPassFilter: null,
@@ -276,13 +275,11 @@ export function LiveControl({ id, client }: { id: LiveControlId; client: LiveCli
           <>
             <FilterToolButton
               active={s.filterToolActive}
-              unavailable={s.filterUnavailable}
               onToggle={() => act(() => client.call('toggleFilterTool'), () => demo.set({ filterToolActive: !demo.snapshot.filterToolActive }))}
             />
             <FilterStrengthSlider
               strength={s.filterStrength}
               enabled={s.filterEnabled}
-              unavailable={s.filterUnavailable}
               onSetStrength={v => act(() => client.call('setFilterStrength', v), () => demo.set({ filterStrength: v }))}
               onDisable={() => act(() => client.call('disableFilter'), () => demo.set({ filterEnabled: false }))}
               onEnable={v => act(() => client.call('enableFilter', v), () => demo.set({ filterEnabled: true, filterStrength: v }))}

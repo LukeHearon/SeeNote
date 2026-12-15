@@ -152,15 +152,15 @@ export const help = {
   video: {
     get intro() { return getOverride('help.video.intro') ?? "The picker in the **bottom-left corner of the video pane** chooses how video is rendered. Saved per project:"; },
     get li_off() { return getOverride('help.video.li_off') ?? "**Off:** no video — audio only. Lightest on the CPU."; },
-    get li_fast() { return getOverride('help.video.li_fast') ?? "**Fast:** the browser `<video>` element shows the picture and plays its _own_ audio, free-running. Smooth and cheap, but not spectrogram-synced — no band-pass filter, no pitch-preserving slow-down, and the playhead is approximate. For machines that can't run Accurate."; },
+    get li_fast() { return getOverride('help.video.li_fast') ?? "**Fast:** the browser `<video>` element shows the picture and plays its _own_ audio, free-running. Smooth and cheap, but not spectrogram-synced: the playhead is approximate. The band-pass filter still applies to its sound. For machines that can't run Accurate."; },
     get li_mixed() { return getOverride('help.video.li_mixed') ?? "**Mixed:** `<video>` (as in Fast) until you make a selection, then frame-accurate decoding for that region. Good for older hardware."; },
     get li_accurate() { return getOverride('help.video.li_accurate') ?? "**Accurate:** frame-accurate WebCodecs decoding throughout (MP4/MOV only). Best fidelity, heaviest on the CPU."; },
-    get note_badge() { return getOverride('help.video.note_badge') ?? "When the picture isn't sample-accurate with the audio, an inaccuracy badge appears in the video pane's top-left corner. If scrubbing or playback stutters, drop one level."; },
+    get note_badge() { return getOverride('help.video.note_badge') ?? "Only Accurate (and Mixed inside a selection) locks the picture to the audio frame by frame; in Fast, and in Mixed outside a selection, the picture can drift a little. You can change modes at any time, even while a heavier mode is still loading. If scrubbing or playback stutters, drop one level."; },
     get h_pane() { return getOverride('help.video.h_pane') ?? "Collapsing the pane"; },
     get p_pane1() { return getOverride('help.video.p_pane1') ?? "Drag the divider below the video all the way up to collapse the pane to a bar; click the bar (or drag it back down) to restore it. Playback keeps running while collapsed."; },
     get p_pane2() { return getOverride('help.video.p_pane2') ?? "The pane only exists for video tracks — audio-only files skip it entirely (a video file keeps its pane even if its frames can't be decoded)."; },
     get h_codecs() { return getOverride('help.video.h_codecs') ?? "When video won't display"; },
-    get p_codecs() { return getOverride('help.video.p_codecs') ?? "\"Can't display this video\" in Accurate mode means your system is missing a codec. In Fast/Mixed mode on Linux, it's usually a known platform limitation, not a missing codec — try Accurate mode instead."; },
+    get p_codecs() { return getOverride('help.video.p_codecs') ?? "\"Can't display this video\" in Accurate mode means your system is missing a codec. In Fast/Mixed mode on Linux, it's usually a known platform limitation, not a missing codec — try Accurate mode instead. If the file is on a slow or removable drive, press **Try again** or change modes to reload it."; },
   },
 
   videoZoom: {
@@ -256,7 +256,7 @@ export const help = {
     get li_cross() { return getOverride('help.subset.li_cross') ?? "**Nothing crosses a seam.** Two segments that abut on screen are not adjacent in the file, so a selection or an annotation cannot span both — drags stop at the segment edge, on the spectrogram and on the buzzdetect panel."; },
     get li_selectall() { return getOverride('help.subset.li_selectall') ?? "**`{mod}+A` selects the segment** holding the playhead, rather than the whole track."; },
     get li_bins() { return getOverride('help.subset.li_bins') ?? "**Bins are clipped to their segment.** Where a bin is wider than the segment it lands in, its band, its hover highlight and what a click selects all stop at the edge — the time beyond it is a different part of the file."; },
-    get li_video() { return getOverride('help.subset.li_video') ?? "**Video is off while subset.** The picture cannot follow a timeline that jumps between distant parts of the file, so video tracks play their audio through the same path audio tracks do. Your video-mode preference is left as you set it and comes back when the subset goes off."; },
+    get li_video() { return getOverride('help.subset.li_video') ?? "**Video plays in Accurate mode while subset.** Only frame-accurate decoding can follow a timeline that jumps between distant parts of the file, so Fast and Mixed can't be picked until the subset goes off; your preference comes back then. Frames for the next segments are decoded ahead of the playhead, so playback runs straight across the seams. MP4/MOV only — other formats play audio alone while subset."; },
   },
 
   transport: {
@@ -402,7 +402,7 @@ export const help = {
 
   troubleshooting: {
     get h_video() { return getOverride('help.troubleshooting.h_video') ?? "\"Can't display this video\""; },
-    get p_video() { return getOverride('help.troubleshooting.p_video') ?? "In **Accurate** mode this means your system lacks a codec for that file. In **Fast** or **Mixed** mode on Linux it's usually a platform limitation rather than a missing codec — switch to Accurate and it will often play. Either way, the [debug console](toolbar@debug) records the specific decode error."; },
+    get p_video() { return getOverride('help.troubleshooting.p_video') ?? "In **Accurate** mode this means your system lacks a codec for that file. In **Fast** or **Mixed** mode on Linux it's usually a platform limitation rather than a missing codec — switch to Accurate and it will often play. For a file on a slow or removable drive, press **Try again** or change modes to reload it. Either way, the [debug console](toolbar@debug) records the specific decode error."; },
     get h_stutter() { return getOverride('help.troubleshooting.h_stutter') ?? "Playback or scrubbing stutters"; },
     get p_stutter() { return getOverride('help.troubleshooting.p_stutter') ?? "Drop the video mode one level (Accurate → Mixed → Fast → Off); frame-accurate decoding is by far the most expensive thing SeeNote does. Collapsing the video pane, turning off the buzzdetect panel, and zooming out less far all help too. Long files on slow external drives are worst on first pass, since every region has to be decoded once before it's cached."; },
     get h_audio() { return getOverride('help.troubleshooting.h_audio') ?? "Audio stops working after changing devices"; },

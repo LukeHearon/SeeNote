@@ -299,6 +299,14 @@ export const takePendingOpenFile = (): Promise<string | null> =>
 export const toAssetUrl = (absolutePath: string): string =>
   convertFileSrc(absolutePath);
 
+/** URL serving a media file over the `media://` scheme (see
+ * `src-tauri/src/commands/media_protocol.rs`): byte ranges read on a background
+ * thread, so a slow drive never stalls the main thread the way `asset://` does.
+ * Used for the <video> element (macOS/Windows) and VideoFrameSource's range
+ * reads (every platform). */
+export const toMediaUrl = (absolutePath: string): string =>
+  convertFileSrc(absolutePath, 'media');
+
 /** Linux-only alternative to `toAssetUrl` for <video>/<audio> element `src`.
  * WebKitGTK's GStreamer media pipeline (`webkitwebsrc`, used for real
  * playback) has no bridge to Tauri's custom `asset://` scheme handler — only

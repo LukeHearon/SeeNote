@@ -114,7 +114,8 @@ fn handle_request(request: tiny_http::Request) -> std::io::Result<()> {
         let response = Response::empty(StatusCode(200))
             .with_header(content_type_header(&mime))
             .with_header(header("Content-Length", &len.to_string()))
-            .with_header(header("Accept-Ranges", "bytes"));
+            .with_header(header("Accept-Ranges", "bytes"))
+            .with_header(cors_header());
         let result = request.respond(response);
         eprintln!("[video_server] <- 200 HEAD {basename} in {:?}", started.elapsed());
         result
@@ -132,7 +133,7 @@ fn handle_request(request: tiny_http::Request) -> std::io::Result<()> {
         // `Some(len)` sets Content-Length; `with_chunked_threshold(MAX)` stops
         // tiny_http from forcing `Transfer-Encoding: chunked` (which would hide the
         // total size from souphttpsrc and defeat seekability detection).
-        let headers = vec![content_type_header(&mime), header("Accept-Ranges", "bytes")];
+        let headers = vec![content_type_header(&mime), header("Accept-Ranges", "bytes"), cors_header()];
         let response = Response::new(StatusCode(200), headers, file, Some(len as usize), None)
             .with_chunked_threshold(usize::MAX);
         let result = request.respond(response);
@@ -183,14 +184,23 @@ fn serve_range(
         content_type_header(mime),
         header("Accept-Ranges", "bytes"),
         header("Content-Range", &format!("bytes {start}-{end}/{len}")),
+        cors_header(),
     ];
     let response = Response::new(StatusCode(206), headers, file.take(nbytes), Some(nbytes as usize), None)
         .with_chunked_threshold(usize::MAX);
     request.respond(response)
 }
 
+// Every response carries `Access-Control-Allow-Origin: *`: the <video> element
+// loads in CORS mode (crossOrigin="anonymous") so VideoElementEngine can route
+// its sound through the band-pass filter, and a CORS-mode load without this
+// header fails outright.
 fn content_type_header(mime: &str) -> Header {
     header("Content-Type", mime)
+}
+
+fn cors_header() -> Header {
+    header("Access-Control-Allow-Origin", "*")
 }
 
 fn header(name: &str, value: &str) -> Header {

@@ -6,7 +6,7 @@ import { wantsCanvasRenderer, isVideoElementTransport } from '../utils/videoPlay
 import { createCurrentTimeStore } from '../utils/currentTimeStore';
 import { SpectrogramHandle } from '../components/Spectrogram';
 import { Selection, VideoMode, PlaybackTransport } from '../types';
-import { Timeline, sourceIntervalOf } from '../utils/subsetTimeline';
+import { Timeline, sourceRangesForDisplayRange } from '../utils/subsetTimeline';
 import { DEFAULT_UI_SETTINGS } from '../constants';
 import type { TimeDisplayUnit, ElapsedTimeDisplayUnit } from '../utils/helpers';
 import type { useExamplePlayer } from './useExamplePlayer';
@@ -44,28 +44,19 @@ interface UsePlaybackTransportArgs {
 
 type TimelineRef = React.MutableRefObject<Timeline> | undefined;
 
+/** Seconds of playback each rolling-prefetch step decodes. */
+const PREFETCH_CHUNK_SEC = 5;
+/** Start the next step when the playhead is this close to the buffer edge. */
+const PREFETCH_LEAD_SEC = 6;
+
 // Everything this hook holds a clock for — currentTimeRef, the selection, the
 // duration it clamps against — is DISPLAY time. VideoFrameSource is the one
 // consumer that isn't: it decodes and caches frames by real position in the
-// file, so every time handed to it has to be converted first. These two helpers
-// are that conversion, and the only way times reach the frame source.
-//
-// Today the conversion is the identity map: a subset closes the frame source
-// outright (AnnotationWindow's effectiveVideoMode), so the frame source is only
-// ever live while display time and source time coincide. Converting anyway
-// makes that correct by construction rather than by an invariant held somewhere
-// else — the same reason the readouts and the playhead already convert.
+// file. Play starts and the rolling prefetch go through prerollVideo /
+// sourceRangesForDisplayRange, which split a display window into the source
+// ranges it covers (several, under a subset); single instants go through this.
 function toSourceTime(timelineRef: TimelineRef, t: number): number {
   return timelineRef ? timelineRef.current.toSource(t) : t;
-}
-
-// The source-time interval a display interval names. `end` stays undefined when
-// there's no selection to bound the range. Resolving the end inside the start's
-// span is what sourceIntervalOf does; see utils/subsetTimeline.
-function toSourceInterval(timelineRef: TimelineRef, start: number, end?: number): { start: number; end?: number } {
-  if (!timelineRef) return { start, end };
-  if (end === undefined) return { start: timelineRef.current.toSource(start), end };
-  return sourceIntervalOf(timelineRef.current, start, end);
 }
 
 // Dual-transport abstraction over AudioEngine and VideoElementEngine. Owns the
@@ -173,33 +164,42 @@ export function usePlaybackTransport({
     // when the chunk finishes so decode pipelines ahead of the playhead even when
     // VideoToolbox takes longer than the chunk's playback duration (dense GOPs).
     //
-    // videoPrefetchEndRef — the buffer edge — is a SOURCE time, like everything
-    // else the frame source is handed (prerollVideo sets it from the source
-    // range it warmed), so the playhead is converted before being compared
-    // against it.
+    // videoPrefetchEndRef — the buffer edge — is DISPLAY time, the axis playback
+    // runs on: the next PREFETCH_CHUNK_SEC of what will PLAY. Under a subset that
+    // window is cut into the source ranges it covers, decoded in order, so the
+    // frames after a cut are ready before the playhead reaches it.
     const kickVideoPrefetch = (prevBufferedTo: number) => {
       const src = frameSourceRef.current;
       if (!src || videoPrefetchBusyRef.current) return;
       // Always start from the buffer edge, not max(edge, t). Starting from t
       // when t > prevBufferedTo causes ensureRange to overlap the just-completed
-      // chunk, forcing a re-decode of already-cached frames through VideoToolbox.
-      // The allCached fast-path in ensureRange handles the case where frames
-      // at prevBufferedTo are already in cache.
+      // chunk, forcing a re-decode of already-cached frames.
       const chunkStart = prevBufferedTo;
-      const dur = (timelineRef ? timelineRef.current.sourceDuration : durationRef.current) || chunkStart + 5;
-      const chunkEnd = Math.min(chunkStart + 5, dur);
+      const axisEnd = (timelineRef ? timelineRef.current.duration : durationRef.current) || chunkStart + PREFETCH_CHUNK_SEC;
+      const chunkEnd = Math.min(chunkStart + PREFETCH_CHUNK_SEC, axisEnd);
       if (chunkStart >= chunkEnd) return;
+      const ranges = timelineRef
+        ? sourceRangesForDisplayRange(timelineRef.current, chunkStart, chunkEnd)
+        : [{ start: chunkStart, end: chunkEnd }];
       videoPrefetchBusyRef.current = true;
       videoPrefetchEndRef.current = chunkEnd;
-      src.ensureRange(chunkStart, chunkEnd, 'rollingPrefetch')
+      (async () => {
+        for (const r of ranges) {
+          // Superseded (a seek, a scrub): these frames aren't buffered after all.
+          if (!(await src.ensureRange(r.start, r.end, 'rollingPrefetch'))) return false;
+        }
+        return true;
+      })()
+        .then(done => { if (!done) videoPrefetchEndRef.current = currentTimeRef.current; })
         .catch(() => { videoPrefetchEndRef.current = prevBufferedTo; })
         .finally(() => {
           videoPrefetchBusyRef.current = false;
+          if (src !== frameSourceRef.current) return;
           // Chain immediately: don't wait for the next onTimeUpdate tick.
           // If the decode took longer than playback, the playhead may already
           // be close to the new buffer edge — kick the next chunk now.
           const buf = videoPrefetchEndRef.current;
-          if (toSourceTime(timelineRef, currentTimeRef.current) + 6 >= buf) kickVideoPrefetch(buf);
+          if (currentTimeRef.current + PREFETCH_LEAD_SEC >= buf) kickVideoPrefetch(buf);
         });
     };
 
@@ -230,7 +230,7 @@ export function usePlaybackTransport({
     engineRef.current = new AudioEngine({
       onTimeUpdate: (t) => {
         setPlayhead(t);
-        // Rolling video prefetch: keep frames decoded 5 s ahead of the playhead.
+        // Rolling video prefetch: keep frames decoded ahead of the playhead.
         // Only run when the canvas path is the live renderer; in `mixed` without
         // a selection (showing the <video> fallback) and in `fast`/`off`, this
         // would just waste decode CPU on hardware that already can't keep up.
@@ -239,7 +239,10 @@ export function usePlaybackTransport({
         const canvasLive = wantsCanvasRenderer(mode, selectionRef.current !== null);
         if (canvasLive && !videoPrefetchBusyRef.current) {
           const bufferedTo = videoPrefetchEndRef.current;
-          if (toSourceTime(timelineRef, t) + 6 >= bufferedTo) kickVideoPrefetch(bufferedTo);
+          // A seek far behind the edge leaves the edge where it was; restart
+          // from the playhead rather than decoding the stretch it skipped.
+          if (bufferedTo < t - 1) kickVideoPrefetch(t);
+          else if (t + PREFETCH_LEAD_SEC >= bufferedTo) kickVideoPrefetch(bufferedTo);
         }
       },
       onPlaying,
@@ -279,8 +282,9 @@ export function usePlaybackTransport({
       mode: videoModeRef.current,
       hasSelection: selectionRef.current !== null,
       hasFrameSource: !!frameSourceRef.current,
+      timelineIsIdentity: !timelineRef || timelineRef.current.identity,
     })
-  ), [isAudioTrackRef, videoSrcRef, videoModeRef, selectionRef, frameSourceRef]);
+  ), [isAudioTrackRef, videoSrcRef, videoModeRef, selectionRef, frameSourceRef, timelineRef]);
 
   // The active transport. AudioEngine and VideoElementEngine expose the same
   // play/pause/seek/getMediaTime/setGain/setPlaybackSpeed/isPlaying surface, so
@@ -365,9 +369,7 @@ export function usePlaybackTransport({
       // before any frame renders). The <video>-element transport decodes itself,
       // and audio-only tracks have no frames, so both skip the wait.
       if (frameSourceRef.current && !usesVideoTransport()) {
-          // prerollVideo warms the frame cache, so it takes source time.
-          const src = toSourceInterval(timelineRef, startSec, sel?.end);
-          await prerollVideo(src.start, src.end);
+          await prerollVideo(startSec, sel?.end);
           if (token !== playTokenRef.current) return; // user interrupted
       }
       // isPlaying is set to true only when onPlaying fires. endSec enables the
@@ -434,8 +436,7 @@ export function usePlaybackTransport({
               playPendingRef.current = true;
               const token = ++playTokenRef.current;
               if (frameSourceRef.current) {
-                  const src = toSourceInterval(timelineRef, time, sel?.end);
-                  await prerollVideo(src.start, src.end);
+                  await prerollVideo(time, sel?.end);
                   if (token !== playTokenRef.current) return;
               }
               playPendingRef.current = false;

@@ -415,10 +415,6 @@ export const spectrogramView = {
 
 export const videoPane = {
   get videoDisabled() { return getOverride('ui.videoPane.videoDisabled') ?? "Video Disabled"; },
-  get warnFast() { return getOverride('ui.videoPane.warnFast') ?? "Fast mode: video plays independently — the playhead is approximate and audio filters are disabled."; },
-  get warnMixedNoSelection() { return getOverride('ui.videoPane.warnMixedNoSelection') ?? "Mixed mode: audio filters only apply inside a selection. Outside a selection the video plays independently."; },
-  get warnMixedUnsupported() { return getOverride('ui.videoPane.warnMixedUnsupported') ?? "Mixed mode: this file's format doesn't support frame-accurate playback, so the picture may not stay perfectly in sync even inside a selection."; },
-  get warnAccurateUnsupported() { return getOverride('ui.videoPane.warnAccurateUnsupported') ?? "This file's format doesn't support frame-accurate playback. The picture may not stay perfectly in sync with the audio."; },
   get switchModesHint() { return getOverride('ui.videoPane.switchModesHint') ?? "Switch modes with the picker in the bottom-left"; },
   get loadingFile() { return getOverride('ui.videoPane.loadingFile') ?? "Loading file..."; },
   get modeLabel() { return getOverride('ui.videoPane.modeLabel') ?? "MODE"; },
@@ -429,6 +425,10 @@ export const videoPane = {
   get codecErrorDecodeHintLinux() { return getOverride('ui.videoPane.codecErrorDecodeHintLinux') ?? "Linux: likely a missing GStreamer plugin (varies by codec — commonly gstreamer1.0-libav or gstreamer1.0-plugins-bad)."; },
   get videoElementErrorLinux() { return getOverride('ui.videoPane.videoElementErrorLinux') ?? "Fast mode's video preview isn't available for this file on Linux. Switch to Accurate mode to view it."; },
   get videoElementError() { return getOverride('ui.videoPane.videoElementError') ?? "This video couldn't be loaded for playback."; },
+  get retryLoad() { return getOverride('ui.videoPane.retryLoad') ?? "Try again"; },
+  get subsetVideoUnavailable() { return getOverride('ui.videoPane.subsetVideoUnavailable') ?? "Video can't follow a subset for this file"; },
+  get subsetVideoUnavailableHint() { return getOverride('ui.videoPane.subsetVideoUnavailableHint') ?? "Subset playback shows video through frame-accurate decoding, which supports MP4 and MOV files only. The audio still plays."; },
+  get subsetModeLocked() { return getOverride('ui.videoPane.subsetModeLocked') ?? "Not available while a subset is on: only Accurate mode can follow a cut timeline."; },
   get codecErrorRead() { return getOverride('ui.videoPane.codecErrorRead') ?? "Couldn't read this file. If it's on a removable drive, check that it's still connected."; },
 };
 

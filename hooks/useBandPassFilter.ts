@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback, MutableRefObject } from 'react';
-import { BandPassFilter, VideoMode } from '../types';
+import { BandPassFilter } from '../types';
 import { DEFAULT_BAND_PASS_FILTER } from '../constants';
 import { AudioEngine } from '../utils/AudioEngine';
-import { isFilterAvailable } from '../utils/videoPlaybackMode';
+import type { VideoElementEngine } from '../utils/VideoElementEngine';
 import { ActivationStackApi } from './useActivationStack';
 import { useHotkeys } from './useHotkeys';
 import { useFlushableDebounce } from './useFlushableDebounce';
@@ -28,16 +28,14 @@ export interface BandPassFilterApi {
 export interface BandPassFilterParams<Prefs extends { bandPassFilter?: BandPassFilter | null }> {
   project: { id: string; preferences: Prefs };
   engineRef: MutableRefObject<AudioEngine | null>;
+  // The <video>-element transport (Fast, and Mixed outside a selection) routes
+  // the element's own sound through the same filter, so both get every change.
+  videoEngineRef: MutableRefObject<VideoElementEngine | null>;
   activationStack: ActivationStackApi;
   // Shared with AnnotationWindow's other persist effects: gates persistence off
   // until the project-change reset has run for this project id.
   prevProjectIdRef: MutableRefObject<string | null>;
   updateProjectPreferences: (id: string, patch: Partial<Prefs>) => Promise<unknown>;
-  // Drives the F / Shift+F hotkeys' isFilterAvailable() gate — see that
-  // helper's doc comment for why audio-only tracks always allow filtering
-  // while Fast-mode video tracks don't.
-  isAudioTrack: boolean;
-  videoMode: VideoMode;
   // Whether this hook's own hotkeys should be live. Default true; callers
   // (e.g. AnnotationWindow) pass false while a modal has keyboard focus so
   // F / Shift+F don't fire underneath it.
@@ -50,17 +48,16 @@ export interface BandPassFilterParams<Prefs extends { bandPassFilter?: BandPassF
  * AnnotationWindow wires to Spectrogram and Toolbar, and the F / Shift+F hotkey
  * registration that drives those handlers. Coupled to the audio engine
  * (engine-push effect) and the project (debounced persistence), so those are
- * passed in; `isAudioTrack`/`videoMode` gate hotkey availability and `enabled`
+ * passed in; `enabled`
  * lets a caller (e.g. a modal with keyboard focus) suppress the hotkeys entirely.
  */
 export function useBandPassFilter<Prefs extends { bandPassFilter?: BandPassFilter | null }>({
   project,
   engineRef,
+  videoEngineRef,
   activationStack,
   prevProjectIdRef,
   updateProjectPreferences,
-  isAudioTrack,
-  videoMode,
   enabled = true,
 }: BandPassFilterParams<Prefs>): BandPassFilterApi {
   const [filterToolActive, setFilterToolActive] = useState(false);
@@ -89,6 +86,7 @@ export function useBandPassFilter<Prefs extends { bandPassFilter?: BandPassFilte
   // null = bypass. Drawing a band sets it; slider to 0 or Esc clears it.
   useEffect(() => {
     engineRef.current?.setBandPassFilter(bandPassFilter);
+    videoEngineRef.current?.setBandPassFilter(bandPassFilter);
   }, [bandPassFilter]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Persist bandPassFilter changes to the project file (debounced; the pending
@@ -145,8 +143,8 @@ export function useBandPassFilter<Prefs extends { bandPassFilter?: BandPassFilte
   }, [bandPassFilter, engageBandPassFilter, activationStack]);
 
   useHotkeys([
-    { key: 'f', mods: ['shift'], handler: () => { if (isFilterAvailable(isAudioTrack, videoMode)) handleToggleFilterTool(); } },
-    { key: 'f', handler: () => { if (isFilterAvailable(isAudioTrack, videoMode)) handleToggleFilterState(); } },
+    { key: 'f', mods: ['shift'], handler: () => handleToggleFilterTool() },
+    { key: 'f', handler: () => handleToggleFilterState() },
   ], enabled);
 
   // Filter "off" path — snapshots the band to `lastBandPassFilterRef` so it can

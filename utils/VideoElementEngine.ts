@@ -14,12 +14,18 @@
  * attach(); this class never mounts or unmounts it.
  *
  * NOTE: this path violates the time-axis-synchrony invariant by design — the
- * audio is the element's own track (no band-pass filter; speed changes use the
- * browser's own time-stretch rather than ours), and the playhead tracks the element's
+ * audio is the element's own track (speed changes use the browser's own
+ * time-stretch rather than ours), and the playhead tracks the element's
  * coarse currentTime rather than sample-exact PCM. AudioEngine remains the only
  * sample-accurate path (Off/Accurate/Mixed-with-selection and all audio-only files).
+ *
+ * The band-pass filter still applies: on first play the element's sound is
+ * routed through Web Audio (createMediaElementSource) into the same
+ * BandPassFilterGraph AudioEngine uses. The filter's group delay isn't
+ * subtracted from the playhead here; this path's playhead is approximate anyway.
  */
-import { PlaybackTransport } from '../types';
+import { BandPassFilter, PlaybackTransport } from '../types';
+import { BandPassFilterGraph } from './BandPassFilterGraph';
 import { RafTicker } from './rafTicker';
 import { isLinux } from './platform';
 
@@ -63,6 +69,20 @@ export class VideoElementEngine implements PlaybackTransport {
   private lastProgressAt = 0;
   private stallRecoveries = 0;
   private recovering = false;
+  private bandPassFilter: BandPassFilter | null = null;
+  /** Web Audio routing of the element's sound through the filter. Built on the
+   *  first play (an AudioContext needs a user gesture to start) and re-wired for
+   *  each new element: an element can be wrapped by createMediaElementSource
+   *  only once, and React remounts the element on every file change. */
+  private audio: {
+    ctx: AudioContext;
+    graph: BandPassFilterGraph;
+    gainNode: GainNode;
+    source: MediaElementAudioSourceNode | null;
+    sourceEl: HTMLVideoElement | null;
+  } | null = null;
+  /** The element routing failed for; its sound plays direct, unfiltered. */
+  private routingFailedFor: HTMLVideoElement | null = null;
 
   constructor(cb: VideoElementEngineCallbacks) {
     this.cb = cb;
@@ -88,10 +108,51 @@ export class VideoElementEngine implements PlaybackTransport {
     this.recovering = false;
     if (el) {
       el.playbackRate = this.speed;
-      el.volume = this.gain;
+      this._applyGain();
       // Applies a seek deferred during initial preroll (see seek()).
       el.addEventListener('canplay', this._applyPendingSeek);
     }
+  }
+
+  /** The filter in effect for this transport (null = none). */
+  setBandPassFilter(filter: BandPassFilter | null): void {
+    this.bandPassFilter = filter;
+    if (this.audio) this.audio.graph.apply(filter, this.audio.ctx.sampleRate);
+  }
+
+  /** Route the element's sound through the filter graph, once per element.
+   *  On failure the element's sound stays direct (unfiltered) rather than lost. */
+  private _routeAudio(el: HTMLVideoElement): void {
+    if (this.audio?.sourceEl === el || this.routingFailedFor === el) return;
+    try {
+      if (!this.audio) {
+        const ctx = new AudioContext();
+        const graph = new BandPassFilterGraph();
+        const { output } = graph.build(ctx);
+        const gainNode = ctx.createGain();
+        output.connect(gainNode);
+        gainNode.connect(ctx.destination);
+        graph.apply(this.bandPassFilter, ctx.sampleRate);
+        this.audio = { ctx, graph, gainNode, source: null, sourceEl: null };
+      }
+      const a = this.audio;
+      try { a.source?.disconnect(); } catch { /* already gone */ }
+      const source = a.ctx.createMediaElementSource(el);
+      source.connect(a.graph.input()!);
+      a.source = source;
+      a.sourceEl = el;
+    } catch {
+      this.routingFailedFor = el;
+    }
+  }
+
+  /** Volume goes on the Web Audio gain once the element is routed through it,
+   *  and on the element itself until then. */
+  private _applyGain(): void {
+    const el = this.el;
+    const routed = !!el && this.audio?.sourceEl === el;
+    if (el) el.volume = routed ? 1 : this.gain;
+    if (this.audio) this.audio.gainNode.gain.value = routed ? this.gain : 0;
   }
 
   /** Apply a seek that arrived while the element was still prerolling. Bound arrow
@@ -151,7 +212,9 @@ export class VideoElementEngine implements PlaybackTransport {
     this.pendingSeek = null;
     if (Math.abs(el.currentTime - startSec) > 0.01) el.currentTime = startSec;
     el.playbackRate = this.speed;
-    el.volume = this.gain;        // 0 silences; `muted` is owned by React (VideoPlayer)
+    this._routeAudio(el);
+    void this.audio?.ctx.resume().catch(() => {});
+    this._applyGain();            // 0 silences; `muted` is owned by React (VideoPlayer)
     this.playingState = true;
     this.lastMediaTime = el.currentTime;
     this.lastProgressAt = performance.now();
@@ -195,7 +258,7 @@ export class VideoElementEngine implements PlaybackTransport {
   /** Gain 0..(clamped 1). Mirrors AudioEngine.setGain (which also accepts >1). */
   setGain(gain: number): void {
     this.gain = Math.max(0, Math.min(1, gain));
-    if (this.el) this.el.volume = this.gain;
+    this._applyGain();
   }
 
   setPlaybackSpeed(speed: number): void {
@@ -214,6 +277,12 @@ export class VideoElementEngine implements PlaybackTransport {
     this.playingState = false;
     this.pendingSeek = null;
     this.recovering = false;
+    if (this.audio) {
+      try { this.audio.source?.disconnect(); } catch { /* already gone */ }
+      this.audio.graph.teardown();
+      void this.audio.ctx.close().catch(() => {});
+      this.audio = null;
+    }
   }
 
   private _startRaf(): void {

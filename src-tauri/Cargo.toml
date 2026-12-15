@@ -51,6 +51,7 @@ git2 = { version = "0.19", default-features = false, features = ["vendored-libgi
 # scheme works fine for fetch/images. See src-tauri/src/commands/video_server.rs.
 tiny_http = "0.12"
 http-range = "0.1"
+http = "1"
 percent-encoding = "2"
 mime_guess = "2"
 # Archive extraction for "Open Project > From Archive" (commands/archive.rs).

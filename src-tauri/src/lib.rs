@@ -98,6 +98,13 @@ pub fn run() {
         // app container regardless of call order relative to plugins.
         .manage(commands::audio::PcmStreamState::default())
         .manage(commands::window::PendingOpenFile::default())
+        // File bytes for <video> and VideoFrameSource, read off the main thread
+        // (see commands::media_protocol for why asset:// is not used for media).
+        .register_asynchronous_uri_scheme_protocol("media", |_ctx, request, responder| {
+            tauri::async_runtime::spawn_blocking(move || {
+                responder.respond(commands::media_protocol::respond(&request));
+            });
+        })
         .setup(|app| {
             // The main window is built here rather than from tauri.conf.json
             // alone ("create": false there) so it can answer `window.open`,

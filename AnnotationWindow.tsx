@@ -51,6 +51,7 @@ import { MultiTierSpectrogramCache, swapChunkCache } from './MultiTierSpectrogra
 import { revealInFileManager } from './utils/projectCommands';
 import TooltipLayer from './components/TooltipLayer';
 import DebugConsole from './components/DebugConsole';
+import { useDebugLog } from './hooks/useDebugLog';
 import AnnotationToolsPanel from './components/AnnotationToolsPanel';
 import SidebarStack from './components/SidebarStack';
 import CollapsedToolsRail from './components/CollapsedToolsRail';
@@ -236,7 +237,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
 
   const [showSettings, setShowSettings] = useState(false);
   const [showDebug, setShowDebug] = useState(false);
-  const [debugLogs, setDebugLogs] = useState<{time: string, msg: string, type: 'info'|'error'}[]>([]);
+  const { debugLogs, addLog, clearLogs } = useDebugLog();
 
   const [zoomSec, setZoomSec] = useState(project.preferences.uiSettings?.zoomSec ?? DEFAULT_UI_SETTINGS.zoomSec);
   // Visible-window width in seconds, for the arrow-key ±10%-of-window scrub
@@ -285,12 +286,6 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
   // Bumped by "Refresh annotations" to make the open track re-read its labels.
   const [annotationReloadNonce, setAnnotationReloadNonce] = useState(0);
 
-  // Memoized so children whose effects depend on it (e.g. CanvasVideoPlayer's
-  // rAF loop) don't tear down on every parent re-render.
-  const addLog = useCallback((msg: string, type: 'info'|'error' = 'info') => {
-      const time = new Date().toLocaleTimeString();
-      setDebugLogs(prev => [...prev, { time, msg, type }]);
-  }, []);
 
   // Logged separately from the load-time "Video mode: X" line so the debug
   // console shows exactly when the user (vs. a project load/migration) changed it.
@@ -499,6 +494,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
     frameSourceVersion,
     setFrameSourceVersion,
     frameSourceDecodeError,
+    frameSourceUnavailable,
     prerollVideo,
   } = useVideoFrameSource({
     trackPath,
@@ -711,7 +707,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
     setSelection(null);
     activationStack.remove('selection');
     setBoundAnnotationId(null);
-    setDebugLogs([]);
+    clearLogs();
     setTrackPath(absolutePath);
     // Reset playhead to beginning of track. Stop the outgoing playback first, or
     // its next time update (during the awaits below) moves the playhead back.
@@ -941,11 +937,10 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
   const filter = useBandPassFilter({
     project,
     engineRef,
+    videoEngineRef,
     activationStack,
     prevProjectIdRef,
     updateProjectPreferences,
-    isAudioTrack,
-    videoMode: effectiveVideoMode,
     enabled: libraryToolIndex === null,
   });
   const {
@@ -1715,6 +1710,8 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
               frameSource: frameSourceRef.current,
               frameSourceVersion,
               frameSourceDecodeError,
+              frameSourceUnavailable,
+              timelineIsIdentity: timeline.identity,
               isAudioTrack,
               videoSrc,
               isProcessing,
@@ -1722,7 +1719,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
               getFrameTime,
               onDebugLog: addLog,
               onDurationChange: setDuration,
-              videoMode,
+              videoMode: effectiveVideoMode,
               hasSelection: selection !== null,
               onVideoModeChange: handleVideoModeChange,
               onVideoElement: attachVideoElement,

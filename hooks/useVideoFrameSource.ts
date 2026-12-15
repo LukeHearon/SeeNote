@@ -1,8 +1,8 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { VideoFrameSource, canUseFrameSource } from '../utils/VideoFrameSource';
-import { toAssetUrl } from '../utils/tauriCommands';
+import { toMediaUrl } from '../utils/tauriCommands';
 import { VideoMode, Selection } from '../types';
-import { Timeline, sourceIntervalOf } from '../utils/subsetTimeline';
+import { Timeline, sourceIntervalOf, sourceRangesForDisplayRange } from '../utils/subsetTimeline';
 
 /** Longest stretch of video decoded before play starts (see prerollVideo). */
 const PREROLL_MAX_SEC = 2;
@@ -60,6 +60,10 @@ export function useVideoFrameSource({
   // On some platforms this is the *only* place a WebCodecs failure surfaces —
   // open() already resolved successfully by the time decode() fails.
   const [frameSourceDecodeError, setFrameSourceDecodeError] = useState(false);
+  // True once open() has failed for the current track (an unreadable or
+  // fragmented MP4, say). Together with the format check and the decode error
+  // it says the canvas path can't show this file — see frameSourceUnavailable.
+  const [frameSourceOpenFailed, setFrameSourceOpenFailed] = useState(false);
   // Generation of the open/close decision. Every open captures it and, when its
   // (async) open() resolves, closes its own source instead of installing it if
   // the generation has moved on — a mode change, a track change or unmount in the
@@ -73,20 +77,34 @@ export function useVideoFrameSource({
   // replays: without this the engine starts audio ~200ms ahead of the first
   // rendered frame, so a ~1s selection ends before most frames appear.
   //
-  // Only the first PREROLL_MAX_SEC is awaited: a long selection in Accurate
-  // mode otherwise held the spinner until every frame was decoded (and held
-  // them all in memory). The rolling prefetch takes over from `end`.
+  // Takes DISPLAY time, like the transport that calls it, and is the one place
+  // a play start becomes frame-source work: the window is cut into the source
+  // ranges it covers (several, under a subset) and each is decoded in turn.
+  // `videoPrefetchEndRef` — the rolling prefetch's buffer edge — is display time
+  // too, so the prefetch picks up exactly where this leaves off.
+  //
+  // Only the first PREROLL_MAX_SEC is awaited: a long selection otherwise held
+  // the spinner until every frame was decoded. The rolling prefetch takes over
+  // from `end`.
   const prerollVideo = useCallback(async (startSec: number, endSec?: number): Promise<void> => {
     const source = frameSourceRef.current;
     if (!source) return;
-    const fileEnd = durationRef.current || startSec + PREROLL_MAX_SEC;
-    const end = Math.min(endSec ?? fileEnd, startSec + PREROLL_MAX_SEC, fileEnd);
+    const timeline = timelineRef?.current;
+    const axisEnd = (timeline ? timeline.duration : durationRef.current) || startSec + PREROLL_MAX_SEC;
+    const end = Math.min(endSec ?? axisEnd, startSec + PREROLL_MAX_SEC, axisEnd);
+    const ranges = timeline
+      ? sourceRangesForDisplayRange(timeline, startSec, end)
+      : [{ start: startSec, end }];
     const t0 = performance.now();
-    addLog(`[preroll] start ${startSec.toFixed(3)}-${end.toFixed(3)}s`);
-    try { await source.ensureRange(startSec, end, 'prerollVideo'); } catch { /* canvas shows stale frame on error */ }
-    addLog(`[preroll] done in ${(performance.now() - t0).toFixed(0)}ms`);
-    videoPrefetchEndRef.current = end;
-  }, [addLog, durationRef]);
+    let complete = true;
+    for (const r of ranges) {
+      try {
+        if (!(await source.ensureRange(r.start, r.end, 'prerollVideo'))) { complete = false; break; }
+      } catch { complete = false; break; /* canvas shows stale frame on error */ }
+    }
+    addLog(`[preroll] ${startSec.toFixed(3)}-${end.toFixed(3)}s (${ranges.length} range${ranges.length === 1 ? '' : 's'}) in ${(performance.now() - t0).toFixed(0)}ms`);
+    videoPrefetchEndRef.current = complete ? end : startSec;
+  }, [addLog, durationRef, timelineRef]);
 
   // Tear down frame source on unmount — VideoFrame handles hold GPU memory.
   useEffect(() => () => {
@@ -105,8 +123,8 @@ export function useVideoFrameSource({
   // canvas would go dark with no decoder. The track itself doesn't need to be
   // reloaded — only the frame source.
   //
-  // Callers pass the EFFECTIVE video mode (AnnotationWindow forces 'off' under a
-  // subset), so opening from anywhere else would bypass that override — as well
+  // Callers pass the EFFECTIVE video mode (a subset forces 'accurate' — see
+  // subsetVideoMode), so opening from anywhere else would bypass that override — as well
   // as the expectedTrack guard and onDecoderUnsupported below — and race this
   // effect for ownership of frameSourceRef.
   useEffect(() => {
@@ -121,7 +139,7 @@ export function useVideoFrameSource({
 
     if (wantsFrameSource && !has) {
       if (openingTrackRef.current === trackPath) return;  // already opening this one
-      const url = toAssetUrl(trackPath);
+      const url = toMediaUrl(trackPath);
       const expectedTrack = trackPath;
       const gen = ++openGenRef.current;
       openingTrackRef.current = trackPath;
@@ -130,6 +148,7 @@ export function useVideoFrameSource({
         try {
           const source = new VideoFrameSource({
             onDebugLog: addLog,
+            getTimeline: timelineRef ? () => timelineRef.current : undefined,
             onDecoderUnsupported: () => {
               if (trackPathRef.current === expectedTrack && gen === openGenRef.current) setFrameSourceDecodeError(true);
             },
@@ -143,8 +162,13 @@ export function useVideoFrameSource({
             // Canvas drives playback from the start, so warm the cache around
             // t=0 — the first frame is ready to draw whether this open came
             // from a mode change or from a freshly-opened track.
-            const dur = durationRef.current;
-            source.ensureRange(0, Math.min(5, dur || 5), 'openWarm').catch(() => {});
+            // Under a subset t=0 of the display is somewhere else in the file.
+            const timeline = timelineRef?.current;
+            const dur = (timeline ? timeline.duration : durationRef.current) || 5;
+            const ranges = timeline ? sourceRangesForDisplayRange(timeline, 0, Math.min(5, dur)) : [{ start: 0, end: Math.min(5, dur) }];
+            (async () => {
+              for (const r of ranges) if (!(await source.ensureRange(r.start, r.end, 'openWarm'))) break;
+            })().catch(() => {});
           } else if (videoMode === 'mixed' && selectionRef.current) {
             // Mode switched on with an existing selection — warm it now. The
             // selection is display time; ensureRange decodes by position in
@@ -157,7 +181,10 @@ export function useVideoFrameSource({
           }
         } catch (err) {
           // Let a later effect run retry (the same track, after a mode change).
-          if (gen === openGenRef.current) openingTrackRef.current = null;
+          if (gen === openGenRef.current) {
+            openingTrackRef.current = null;
+            if (trackPathRef.current === expectedTrack) setFrameSourceOpenFailed(true);
+          }
           const msg = err instanceof Error ? err.message : String(err);
           addLog(`[video] frame source unavailable: ${msg}`, 'error');
         }
@@ -182,7 +209,13 @@ export function useVideoFrameSource({
   // file that produced it, not to whatever opens next.
   useEffect(() => {
     setFrameSourceDecodeError(false);
+    setFrameSourceOpenFailed(false);
   }, [trackPath]);
+
+  // Whether the canvas path can't show this file at all. Matters under a subset,
+  // where the canvas is the only way to show the picture (see subsetVideoMode).
+  const frameSourceUnavailable = !isAudioTrack && !!trackPath
+    && (!canUseFrameSource(trackPath) || frameSourceOpenFailed || frameSourceDecodeError);
 
   return {
     frameSourceRef,
@@ -192,6 +225,7 @@ export function useVideoFrameSource({
     frameSourceVersion,
     setFrameSourceVersion,
     frameSourceDecodeError,
+    frameSourceUnavailable,
     prerollVideo,
   };
 }

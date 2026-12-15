@@ -31,9 +31,25 @@ export function isVideoElementTransport(o: {
   mode: VideoMode;
   hasSelection: boolean;
   hasFrameSource: boolean;
+  /** False while a subset cuts the timeline (see subsetVideoMode): the element
+   *  plays the file straight through, so it must never be the transport then,
+   *  not even while the frame source is still opening. */
+  timelineIsIdentity: boolean;
 }): boolean {
-  if (o.isAudioTrack || !o.hasVideoSrc || o.mode === 'off') return false;
+  if (o.isAudioTrack || !o.hasVideoSrc || o.mode === 'off' || !o.timelineIsIdentity) return false;
   return !(o.hasFrameSource && wantsCanvasRenderer(o.mode, o.hasSelection));
+}
+
+/**
+ * The video mode in effect given the user's preference and whether a subset is
+ * cutting the timeline. The <video> element plays the file straight through and
+ * can't skip the cut stretches, so under a cut timeline the canvas renderer —
+ * which draws whichever frame the playhead maps to — is the only way to show
+ * the picture: every mode but Off becomes Accurate.
+ */
+export function subsetVideoMode(mode: VideoMode, timelineIsIdentity: boolean): VideoMode {
+  if (timelineIsIdentity || mode === 'off') return mode;
+  return 'accurate';
 }
 
 /**
@@ -53,16 +69,4 @@ export function displayVideoMode(
 ): VideoMode {
   if (mode !== 'off' && wantsCanvasRenderer(mode, hasSelection) && !hasFrameSource) return 'fast';
   return mode;
-}
-
-/**
- * Whether band-pass filtering is actually available right now. Fast mode
- * disables audio filtering for VIDEO tracks because the <video> element
- * drives its own playback and plays its own unfiltered audio track — there's
- * no AudioEngine in the loop for Fast mode to filter. Audio-only tracks have
- * no such element: the AudioEngine always drives their playback regardless
- * of `videoMode`, so filtering is always available for them.
- */
-export function isFilterAvailable(isAudioTrack: boolean, videoMode: VideoMode): boolean {
-  return isAudioTrack || videoMode !== 'fast';
 }

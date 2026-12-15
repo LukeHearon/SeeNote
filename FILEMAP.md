@@ -19,6 +19,7 @@ Quick reference for agents. One phrase per file.
 - `components/ReleaseNotesModal.tsx` — launch-screen "View changes" modal; fetches the live GitHub release body and renders it via `utils/releaseNotes.ts`
 - `components/MessageDialog.tsx` — modal with a title, message and one dismiss button (import errors)
 - `components/DebugConsole.tsx` — collapsible overlay listing debug logs (video/decode diagnostics) with copy-all
+- `hooks/useDebugLog.ts` — the debug log both windows keep: buffered, flushed to state at most once a second, capped
 - `components/BuzzdetectPanel.tsx` — line graph of buzzdetect activations docked below the spectrogram; shares its time→pixel transform
 - `components/NeuronPalette.tsx` — sidebar list of every neuron (color dot toggles plotting; unplotted ones sort to the bottom) and the graph-wide settings (series, bin width, Y range, subset buffer + readout)
 - `components/DirectoryField.tsx` — shared directory picker (label/input/browse/resolve/portability/existence) used by both project modals
@@ -83,7 +84,9 @@ Quick reference for agents. One phrase per file.
 - `components/VideoPlayer.tsx` — presentational `<video>` element (Fast / Mixed-without-selection); transport driven externally by VideoElementEngine
 - `components/CanvasVideoPlayer.tsx` — frame-accurate canvas renderer driven by VideoFrameSource (Accurate / Mixed-with-selection); draws the cached frame ≤ current media time
 - `utils/VideoElementEngine.ts` — playback transport backed by a `<video>` element playing its own audio (Fast mode); mirrors the AudioEngine interface
-- `utils/VideoFrameSource.ts` — decodes individual video frames via canvas for spectrogram alignment
+- `utils/VideoFrameSource.ts` — frame-accurate decoding (WebCodecs): reads `moov` once, then only the sample bytes each request needs; keeps frames for the next stretch of playback on the display axis (follows a subset)
+- `utils/mp4Layout.ts` — pure MP4 helpers: top-level box walk (finds `moov` without reading `mdat`) and grouping samples into byte-range reads
+- `utils/mediaRangeReader.ts` — fetch()-based byte-range reads over the `media://` scheme
 - `utils/videoZoom.ts` — zoom math: marquee → viewport transform, pan clamping
 
 ## Audio / spectrogram
@@ -128,6 +131,8 @@ Quick reference for agents. One phrase per file.
 - `src-tauri/src/commands/archive.rs` — extracts .zip/.tar/.tar.gz archives for "Open Project > From Archive", resolving the same extraction-target path the frontend previews
 - `src-tauri/src/commands/projects.rs` — project CRUD and annotation read/write
 - `src-tauri/src/commands/audio.rs` — spectrogram decode and PCM range commands
+- `src-tauri/src/commands/media_protocol.rs` — the `media://` scheme: serves byte ranges of media files from a background thread (asset:// reads on the main thread)
+- `src-tauri/src/commands/video_server.rs` — Linux-only loopback HTTP server for the `<video>` element
 - `src-tauri/src/commands/buzzdetect.rs` — parses `{ident}_buzzdetect.csv` activations, or one CSV picked by path (`read_buzzdetect_file`); CSV only, bin width inferred, frame length from the folder's manifest
 - `src-tauri/src/commands/buzzdetect_engine.rs` — finds a buzzdetect install's engine (app bundle, install folder or repo clone), lists its models, and starts/stops a one-file run (`--only`), streaming its progress
 - `src-tauri/src/commands/shared.rs` — cross-module helpers: audio/video extension tables, `atomic_write`, recursive `walk_files`
@@ -198,7 +203,7 @@ Quick reference for agents. One phrase per file.
 - `utils/windowRegistry.ts` — the windows the UI is drawn into (main + popouts); `addWindowListener` attaches a global listener to all of them. Use it, not `window.addEventListener`, for anything that must hear a popped-out panel (hotkeys, drags, click-outside); `requestFrame` is the matching `requestAnimationFrame`, for drawing that must continue while the main window is covered
 - `utils/dragSession.ts` — window-level mousemove/mouseup drag session with cancel
 - `utils/dirDialogs.ts` — directory picker that opens near an existing path
-- `utils/videoUrl.ts` — the URL a `<video>` element plays a file from (asset:// on macOS/Windows, local HTTP loopback on Linux)
+- `utils/videoUrl.ts` — the URL a `<video>` element plays a file from (`media://` on macOS/Windows, local HTTP loopback on Linux)
 - `utils/spectrogramPixels.ts` — spectrogram colormap LUT and chunk drawing
 - `utils/previewLayer.ts` — the stacking layer an annotation being drawn would land on
 - `utils/audio/playbackClock.ts` — effective playback rate under time-stretch

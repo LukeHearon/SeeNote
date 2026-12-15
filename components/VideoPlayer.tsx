@@ -157,6 +157,11 @@ export default function VideoPlayer({
               // Fast / Mixed-without-selection play the element's own audio;
               // audio tracks and the canvas modes route sound through AudioEngine.
               muted={!playsOwnAudio}
+              // CORS mode, so VideoElementEngine can route the sound through the
+              // band-pass filter: Web Audio outputs silence for a cross-origin
+              // element loaded without it. Both file servers (media://, and the
+              // Linux loopback) send the CORS header.
+              crossOrigin="anonymous"
               preload="auto"
             />
           </div>

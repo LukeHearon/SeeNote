@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { Selection, BandPassFilter, VideoMode } from '../types';
 import { SpectrogramHandle } from './Spectrogram';
 import { clamp, SPEED_MIN, SPEED_MAX, TimeDisplayUnit } from '../utils/helpers';
-import { isFilterAvailable } from '../utils/videoPlaybackMode';
 import { useOverflowCollapseLevel } from '../hooks/useOverflowCollapseLevel';
 import VolumeControl, { VolumeMuteButton } from './VolumeControl';
 import { TransportButtons } from './controls/TransportButtons';
@@ -168,7 +167,6 @@ function Toolbar({
   const hideSelectionFields = collapseLevel >= 4;
 
   const { min: speedMin, max: speedMax } = speedRangeFor(isAudioTrack ?? false, videoMode ?? 'fast');
-  const filterUnavailable = !isFilterAvailable(isAudioTrack ?? false, videoMode ?? 'fast');
 
   // Clamp speed into the effective range when video mode changes.
   useEffect(() => {
@@ -196,13 +194,12 @@ function Toolbar({
   );
 
   const filterToolButton = (
-    <FilterToolButton active={filterToolActive} unavailable={filterUnavailable} onToggle={onToggleFilterTool} />
+    <FilterToolButton active={filterToolActive} onToggle={onToggleFilterTool} />
   );
   const filterStrengthSlider = (
     <FilterStrengthSlider
       strength={filterStrength}
       enabled={bandPassFilter !== null}
-      unavailable={filterUnavailable}
       onSetStrength={s => {
         setFilterStrength(s);
         if (bandPassFilter) setBandPassFilter({ ...bandPassFilter, strength: s });
