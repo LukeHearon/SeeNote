@@ -533,6 +533,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
     videoPrefetchEndRef,
     videoPrefetchBusyRef,
     prerollVideo,
+    frameSourceVersion,
     // The frame source, unlike the transport, works in SOURCE time — it decodes
     // by position in the file — so the transport needs the map to convert every
     // playhead it hands over.

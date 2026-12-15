@@ -160,18 +160,9 @@ export function useVideoFrameSource({
           openingTrackRef.current = null;
           frameSourceRef.current = source;
           setFrameSourceVersion(v => v + 1);
-          if (videoMode === 'accurate') {
-            // Canvas drives playback from the start, so warm the cache around
-            // t=0 — the first frame is ready to draw whether this open came
-            // from a mode change or from a freshly-opened track.
-            // Under a subset t=0 of the display is somewhere else in the file.
-            const timeline = timelineRef?.current;
-            const dur = (timeline ? timeline.duration : durationRef.current) || 5;
-            const ranges = timeline ? sourceRangesForDisplayRange(timeline, 0, Math.min(5, dur)) : [{ start: 0, end: Math.min(5, dur) }];
-            (async () => {
-              for (const r of ranges) if (!(await source.ensureRange(r.start, r.end, 'openWarm'))) break;
-            })().catch(() => {});
-          } else if (videoMode === 'mixed' && selectionRef.current) {
+          // The frame at the playhead is decoded by usePlaybackTransport, which
+          // knows where the playhead is (it watches frameSourceVersion).
+          if (videoMode === 'mixed' && selectionRef.current) {
             // Mode switched on with an existing selection — warm it now. The
             // selection is display time; ensureRange decodes by position in
             // the file, so it goes through the timeline first.

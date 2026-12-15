@@ -345,7 +345,7 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
     isAudioTrack, isAudioTrackRef, videoMode: effectiveVideoMode, videoModeRef: effectiveVideoModeRef,
     videoSrc, videoSrcRef, duration: displayDuration, durationRef: displayDurationRef,
     selection, selectionRef, frameSourceRef, videoPrefetchEndRef, videoPrefetchBusyRef,
-    prerollVideo, timelineRef, spectrogramRef, examplePlayer, addLog,
+    prerollVideo, frameSourceVersion, timelineRef, spectrogramRef, examplePlayer, addLog,
   });
   const {
     isPlaying, isBuffering,

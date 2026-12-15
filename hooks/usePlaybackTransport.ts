@@ -30,6 +30,8 @@ interface UsePlaybackTransportArgs {
   videoPrefetchEndRef: React.MutableRefObject<number>;
   videoPrefetchBusyRef: React.MutableRefObject<boolean>;
   prerollVideo: (startSec: number, endSec?: number) => Promise<void>;
+  // Bumped when a frame source opens or closes (useVideoFrameSource).
+  frameSourceVersion: number;
   // The display↔source map. Omit it in windows that have no subset mode
   // (SingleFileWindow): the two axes are then the same thing and every
   // conversion below is skipped rather than run against a stale identity map.
@@ -80,6 +82,7 @@ export function usePlaybackTransport({
   videoPrefetchEndRef,
   videoPrefetchBusyRef,
   prerollVideo,
+  frameSourceVersion,
   timelineRef,
   spectrogramRef,
   examplePlayer,
@@ -458,6 +461,14 @@ export function usePlaybackTransport({
   // Keep seekRef in sync with seek so the mount-time onEnded closure always calls the latest version
   useEffect(() => { seekRef.current = seek; }, [seek]);
 
+  // A frame source that just opened (a track opened, or a canvas mode picked)
+  // has nothing decoded yet. Decode the frame at the playhead, wherever it is,
+  // so the canvas doesn't show some other part of the file until play starts.
+  useEffect(() => {
+    if (!frameSourceRef.current || isPlaying) return;
+    seekRef.current?.(currentTimeRef.current);
+  }, [frameSourceVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Call when a selection is cancelled/cleared while it's driving playback's
   // bounded stop, so playback continues through to EOF instead of stopping at
   // the now-stale selection end ("ghost" stop point). Both engines implement
@@ -509,6 +520,13 @@ export function usePlaybackTransport({
     videoEngineRef.current?.pause();
     setIsPlaying(false);
     setIsBuffering(false);
+    // Hand the playhead to the transport taking over. Each engine keeps its
+    // own position, and the incoming one's is stale (a freshly mounted <video>
+    // element sits at 0), so without this the next play started from there.
+    // Child effects run first, so a newly mounted element is attached by now;
+    // one still loading applies the seek on `canplay`. Through seek() rather
+    // than the engine alone so the canvas also decodes the frame shown.
+    seekRef.current?.(currentTimeRef.current);
   }, [videoMode, isAudioTrack, videoSrc, selection, usesVideoTransport]);
 
   useHotkeys([
