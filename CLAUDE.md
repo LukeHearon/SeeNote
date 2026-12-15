@@ -24,7 +24,7 @@ When a second place needs logic that already exists, extract it into a shared co
 
 ## Releasing a new version
 
-Ask the user to confirm, then run `scripts/release.sh <x.y.z>` from `development`. It runs the tests, fast-forwards `main`, bumps and tags the version, pushes, and merges the bump back into `development`.
+Ask the user to confirm, then run `scripts/release.sh <x.y.z> [notes.md]` from `development`. It runs the tests, fast-forwards `main`, bumps and tags the version, pushes, and merges the bump back into `development`. With a notes file, it also creates the draft release with those notes.
 
 ## Commit workflow
 
