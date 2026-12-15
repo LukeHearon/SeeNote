@@ -40,7 +40,7 @@
  */
 
 import { createFile, DataStream, Endianness, type ISOFile, type Sample, type Track, type MP4BoxBuffer } from 'mp4box';
-import { DEFAULT_VIEWPORT, computeContentRect, drawLetterboxed, regionPx, type Viewport } from './videoZoom';
+import { DEFAULT_VIEWPORT, drawLetterboxed, pictureRect, type Viewport } from './videoZoom';
 import { getExt } from '../constants';
 import {
   codecFamily, isNonReferenceSample, keyframeAlignedEnd, keyframeAtOrBefore, mergeSegments, planReadBatches, scanTopLevelBoxes,
@@ -408,28 +408,12 @@ export class VideoFrameSource {
     this.lastDrawn = { frame, w: canvas.width, h: canvas.height, viewport: this.viewport };
     const frameW = frame.displayWidth || this.width;
     const frameH = frame.displayHeight || this.height;
-    // The whole frame letterboxes into this display rect; the zoomed
-    // sub-region maps into the *same* rect, so the picture stays put and
-    // only the visible portion changes — keeping playhead/frame sync intact.
-    const dst = computeContentRect(canvas.width, canvas.height, frameW, frameH);
-    const src = regionPx(this.viewport, frameW, frameH);
+    // Draw the whole frame scaled and let the canvas clip it, rather than the
+    // 9-arg source-rect crop: WKWebView (Tauri/macOS) ignores the source
+    // rectangle for VideoFrame sources, which would draw the frame unzoomed.
+    const dst = pictureRect(this.viewport, canvas.width, canvas.height, frameW, frameH);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    // Use clip + 5-arg drawImage (whole frame scaled) instead of 9-arg
-    // source-rect cropping: WKWebView (Tauri/macOS) ignores the source
-    // rectangle for VideoFrame sources, which would draw the full frame
-    // unzoomed. Scaling the entire frame and clipping to dst is equivalent
-    // and uses only the well-supported draw path.
-    const scale = dst.w / src.w; // == dst.h / src.h (aspect preserved)
-    const fullW = frameW * scale;
-    const fullH = frameH * scale;
-    const originX = dst.x - src.x * scale;
-    const originY = dst.y - src.y * scale;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(dst.x, dst.y, dst.w, dst.h);
-    ctx.clip();
-    ctx.drawImage(frame, originX, originY, fullW, fullH);
-    ctx.restore();
+    ctx.drawImage(frame, dst.x, dst.y, dst.w, dst.h);
   }
 
   /** Update the zoom/pan viewport. Cheap — applied on the next rAF draw. */

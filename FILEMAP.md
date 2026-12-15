@@ -86,7 +86,7 @@ Quick reference for agents. One phrase per file.
 - `utils/VideoElementEngine.ts` — playback transport backed by a `<video>` element playing its own audio (Fast mode); mirrors the AudioEngine interface
 - `utils/VideoFrameSource.ts` — frame-accurate decoder (WebCodecs) and frame cache for the canvas path; reads only the sample table up front, then each decode's frame bytes on demand
 - `utils/mp4Boxes.ts` — byte-level MP4 helpers for that: top-level box scan (find `moov` without loading the file), read batching, segment merging
-- `utils/videoZoom.ts` — zoom math: marquee → viewport transform, pan clamping
+- `utils/videoZoom.ts` — zoom math: where the picture sits in the pane, marquee → viewport, pan clamping
 
 ## Audio / spectrogram
 - `components/Spectrogram.tsx` — thin spectrogram orchestrator; delegates tile rendering to useChunkRenderer, pointer/selection logic to useSpectrogramInteraction, and overlays to the spectrogram/ leaf components

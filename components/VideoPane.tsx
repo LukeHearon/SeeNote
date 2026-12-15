@@ -10,10 +10,11 @@ import type { VideoMode } from '../types';
 import { isLinux } from '../utils/platform';
 import {
   DEFAULT_VIEWPORT,
-  computeContentRect,
+  computeFit,
   drawLetterboxed,
   isZoomed,
   panViewport,
+  pictureRect,
   type Viewport,
 } from '../utils/videoZoom';
 import { videoPane as videoP } from '../copy/ui';
@@ -222,6 +223,7 @@ export default function VideoPane({
   // always sees the latest viewport without re-registering the listener.
   const viewportRef = useRef(viewport);
   useEffect(() => { viewportRef.current = viewport; }, [viewport]);
+  const fitRef = useRef(computeFit(0, 0, 0, 0));
 
   // ── Pane size + media dimensions (for fallback positioning / minimap) ──
   const containerRef = useRef<HTMLDivElement>(null);
@@ -231,7 +233,7 @@ export default function VideoPane({
     e.preventDefault();
     const dx = e.deltaX / 1500;
     const dy = e.deltaY / 1500;
-    setViewport(prev => panViewport(prev, dx, dy));
+    setViewport(prev => panViewport(prev, dx, dy, fitRef.current));
   });
 
   const [boxSize, setBoxSize] = useState({ w: 0, h: 0 });
@@ -268,14 +270,17 @@ export default function VideoPane({
   const frameW = usingCanvas ? canvasDims?.width ?? 0 : fallbackDims.w;
   const frameH = usingCanvas ? canvasDims?.height ?? 0 : fallbackDims.h;
 
-  const contentRect =
-    !usingCanvas && fallbackDims.w > 0 && boxSize.w > 0
-      ? computeContentRect(boxSize.w, boxSize.h, fallbackDims.w, fallbackDims.h)
+  fitRef.current = computeFit(boxSize.w, boxSize.h, frameW, frameH);
+
+  // Where the zoomed <video> element goes. Null while unzoomed: CSS
+  // object-contain letterboxes it then.
+  const fallbackPicture =
+    !usingCanvas && isZoomed(viewport) && fallbackDims.w > 0 && boxSize.w > 0
+      ? pictureRect(viewport, boxSize.w, boxSize.h, fallbackDims.w, fallbackDims.h)
       : null;
 
   // Minimap thumbnail source — canvas path uses the frame cache; fallback
-  // samples the live <video> element. computeContentRect keeps the same
-  // letterbox math both paths and the main view use.
+  // samples the live <video> element.
   const drawThumbnail = useCallback(
     (ctx: CanvasRenderingContext2D, w: number, h: number) => {
       if (usingCanvas && frameSource) {
@@ -293,7 +298,7 @@ export default function VideoPane({
   return (
     <div
       ref={containerRef}
-      className="flex-1 relative bg-black flex justify-center items-center"
+      className="flex-1 relative overflow-hidden bg-black flex justify-center items-center"
     >
       {/* Renderer selection:
        *    - "Video Disabled" placeholder when mode=off on a video track
@@ -334,8 +339,7 @@ export default function VideoPane({
               isAudio={isAudioTrack}
               onDurationChange={onDurationChange}
               onDebugLog={onDebugLog}
-              viewport={viewport}
-              contentRect={contentRect}
+              pictureRect={fallbackPicture}
               playsOwnAudio={videoElementIsTransport}
               onVideoDims={handleVideoDims}
               onVideoElement={handleVideoElement}

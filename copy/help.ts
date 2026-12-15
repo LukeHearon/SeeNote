@@ -164,7 +164,7 @@ export const help = {
   },
 
   videoZoom: {
-    get intro() { return getOverride('help.videoZoom.intro') ?? "When the active track has video, controls appear at the **top-right** of the [video panel](video-panel@video)."; },
+    get intro() { return getOverride('help.videoZoom.intro') ?? "When the active track has video, controls appear at the **top-right** of the [video panel](video-panel@video). Zooming in first grows the picture into any black bars, then crops it at the panel's edges."; },
     get li1() { return getOverride('help.videoZoom.li1') ?? "**`Z`:** toggle zoom state — restores your last zoomed viewport when turning on, saves it when turning off."; },
     get li2() { return getOverride('help.videoZoom.li2') ?? "**`Shift+Z`:** toggle the marquee drawing tool. While armed, drag a box over the video to zoom into that region. Press `Esc` mid-drag to cancel."; },
     get li3() { return getOverride('help.videoZoom.li3') ?? "**`=` / `+` / `-`:** zoom in / out from the current viewport center (while zoomed)."; },

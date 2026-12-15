@@ -1,8 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Music } from 'lucide-react';
 
-import { isZoomed } from '../utils/videoZoom';
-import type { Rect, Viewport } from '../utils/videoZoom';
+import type { Rect } from '../utils/videoZoom';
 import { videoPlayer as videoPlayerCopy } from '../copy/ui';
 
 interface VideoPlayerProps {
@@ -10,13 +9,10 @@ interface VideoPlayerProps {
   isAudio: boolean;
   onDurationChange?: (d: number) => void;
   onDebugLog?: (msg: string, type?: 'info' | 'error') => void;
-  /** Zoom/pan viewport. When zoomed, the <video> is positioned to the
-   *  content rect and a CSS transform exposes the visible region — kept
-   *  equivalent to the canvas path so both stay in lockstep. */
-  viewport?: Viewport;
-  /** Letterbox rect (CSS px, relative to the pane) the video should occupy.
-   *  Supplied by the parent once intrinsic dimensions are known. */
-  contentRect?: Rect | null;
+  /** Where the whole picture goes when zoomed (CSS px, relative to the pane;
+   *  may overflow it) — the same placement the canvas path draws with. Null
+   *  when unzoomed or before the intrinsic dimensions are known. */
+  pictureRect?: Rect | null;
   /** Reports intrinsic video dimensions once metadata loads. */
   onVideoDims?: (w: number, h: number) => void;
   /** Exposes the underlying element so the parent can sample it (minimap) and
@@ -48,8 +44,7 @@ export default function VideoPlayer({
   isAudio,
   onDurationChange,
   onDebugLog,
-  viewport,
-  contentRect,
+  pictureRect,
   onVideoDims,
   onVideoElement,
   playsOwnAudio = false,
@@ -113,60 +108,32 @@ export default function VideoPlayer({
   }
 
   return (
-    <div className="w-full h-full relative bg-black">
+    <div className="w-full h-full relative overflow-hidden bg-black">
       {isAudio && (
         <div className="absolute inset-0 flex flex-col items-center justify-center text-slate-400 z-10 pointer-events-none">
           <Music size={64} className="mb-4 opacity-50" />
           <p className="text-xl font-medium">{videoPlayerCopy.audioTrackActive}</p>
         </div>
       )}
-      {(() => {
-        // One stable element tree (no remount on zoom toggle, which would
-        // reload src and flash). When zoomed we position the wrapper exactly
-        // to the letterbox rect so the box *is* the content — making the CSS
-        // transform mathematically equivalent to the canvas path's source
-        // sub-rect, keeping both render paths in lockstep.
-        const zoomed =
-          !!viewport && !!contentRect && isZoomed(viewport) && !isAudio;
-        const wrapperStyle: React.CSSProperties =
-          zoomed && contentRect
-            ? {
-                position: 'absolute',
-                left: contentRect.x,
-                top: contentRect.y,
-                width: contentRect.w,
-                height: contentRect.h,
-                overflow: 'hidden',
-              }
-            : { position: 'absolute', inset: 0 };
-        const videoStyle: React.CSSProperties =
-          zoomed && viewport
-            ? {
-                transformOrigin: '50% 50%',
-                transform: `scale(${viewport.zoom}) translate(${(0.5 - viewport.cx) * 100}%, ${(0.5 - viewport.cy) * 100}%)`,
-              }
-            : {};
-        return (
-          <div style={wrapperStyle}>
-            <video
-              ref={videoRef}
-              src={src}
-              className={`w-full h-full ${zoomed ? '' : 'object-contain'} ${isAudio ? 'opacity-0' : ''}`}
-              style={videoStyle}
-              controls={false}
-              // Fast / Mixed-without-selection play the element's own audio;
-              // audio tracks and the canvas modes route sound through AudioEngine.
-              muted={!playsOwnAudio}
-              // CORS mode, so VideoElementEngine can route the sound through the
-              // band-pass filter: Web Audio outputs silence for a cross-origin
-              // element loaded without it. Both file servers (media://, and the
-              // Linux loopback) send the CORS header.
-              crossOrigin="anonymous"
-              preload="auto"
-            />
-          </div>
-        );
-      })()}
+      <video
+        ref={videoRef}
+        src={src}
+        className={`w-full h-full object-contain ${isAudio ? 'opacity-0' : ''}`}
+        // maxWidth: Tailwind caps media at its container's width.
+        style={pictureRect && !isAudio
+          ? { position: 'absolute', left: pictureRect.x, top: pictureRect.y, width: pictureRect.w, height: pictureRect.h, maxWidth: 'none' }
+          : undefined}
+        controls={false}
+        // Fast / Mixed-without-selection play the element's own audio;
+        // audio tracks and the canvas modes route sound through AudioEngine.
+        muted={!playsOwnAudio}
+        // CORS mode, so VideoElementEngine can route the sound through the
+        // band-pass filter: Web Audio outputs silence for a cross-origin
+        // element loaded without it. Both file servers (media://, and the
+        // Linux loopback) send the CORS header.
+        crossOrigin="anonymous"
+        preload="auto"
+      />
     </div>
   );
 }

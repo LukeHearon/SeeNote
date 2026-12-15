@@ -4,7 +4,8 @@ import {
   clampViewport,
   computeContentRect,
   regionNorm,
-  regionPx,
+  pictureRect,
+  computeFit,
   viewportFromDragRect,
   zoomBy,
   panToFraction,
@@ -13,7 +14,6 @@ import {
   MIN_ZOOM,
   MAX_ZOOM,
   type Viewport,
-  type Rect,
 } from '../utils/videoZoom';
 
 describe('isZoomed', () => {
@@ -126,7 +126,7 @@ describe('computeContentRect', () => {
   });
 });
 
-describe('regionNorm / regionPx', () => {
+describe('regionNorm', () => {
   it('identity viewport spans the whole frame normalized', () => {
     const r = regionNorm(DEFAULT_VIEWPORT);
     expect(r.x).toBeCloseTo(0, 10);
@@ -150,46 +150,70 @@ describe('regionNorm / regionPx', () => {
     expect(r.x).toBeCloseTo(0.75, 10);
     expect(r.y).toBeCloseTo(0.75, 10);
   });
+});
 
-  it('regionPx scales normalized region by frame dimensions', () => {
-    const r = regionPx({ zoom: 2, cx: 0.5, cy: 0.5 }, 1920, 1080);
-    expect(r.x).toBeCloseTo(480, 6);
-    expect(r.y).toBeCloseTo(270, 6);
-    expect(r.w).toBeCloseTo(960, 6);
-    expect(r.h).toBeCloseTo(540, 6);
+// A square-ish frame in a wide pane: 100px black bars left and right.
+describe('pane with black bars', () => {
+  const vp = (zoom: number, cx = 0.5, cy = 0.5): Viewport => ({ zoom, cx, cy });
+  const pic = (v: Viewport) => pictureRect(v, 400, 200, 200, 200);
+  const fit = computeFit(400, 200, 200, 200);
+
+  it('letterboxes at zoom 1', () => {
+    expect(pic(DEFAULT_VIEWPORT)).toEqual({ x: 100, y: 0, w: 200, h: 200 });
   });
 
-  it('regionPx round-trips with regionNorm via frame dims', () => {
-    const vp: Viewport = { zoom: 3, cx: 0.4, cy: 0.6 };
-    const norm = regionNorm(vp);
-    const px = regionPx(vp, 800, 600);
-    expect(px.x / 800).toBeCloseTo(norm.x, 10);
-    expect(px.y / 600).toBeCloseTo(norm.y, 10);
-    expect(px.w / 800).toBeCloseTo(norm.w, 10);
-    expect(px.h / 600).toBeCloseTo(norm.h, 10);
+  it('grows into the bars before cropping them', () => {
+    const r = pic(vp(1.5));
+    expect(r.x).toBeCloseTo(50, 8);
+    expect(r.y).toBeCloseTo(-50, 8);
+    expect([r.w, r.h]).toEqual([300, 300]);
+  });
+
+  it('fills the pane once large enough, and crops to it', () => {
+    expect(pic(vp(4))).toEqual({ x: -200, y: -300, w: 800, h: 800 });
+    const r = regionNorm(vp(4), fit);
+    expect(r.w).toBeCloseTo(0.5, 10);
+    expect(r.h).toBeCloseTo(0.25, 10);
+  });
+
+  it('cannot pan an axis that is wholly visible, and stops at the edge of one that is not', () => {
+    expect(panViewport(vp(1.5), 1, 0, fit).cx).toBe(0.5);
+    expect(panViewport(vp(4), 1, 0, fit).cx).toBeCloseTo(0.75, 10);
+    expect(pic(vp(4, 1, 0.5)).x).toBe(-400);
+  });
+
+  it('marquee zooms until the dragged content fills the pane on one axis', () => {
+    // 100×50 around the centre → 4x
+    const out = viewportFromDragRect(DEFAULT_VIEWPORT, 400, 200, 200, 200, { x: 150, y: 75, w: 100, h: 50 });
+    expect(out).toEqual({ zoom: 4, cx: 0.5, cy: 0.5 });
+  });
+
+  it('ignores a marquee over the black bars only', () => {
+    const out = viewportFromDragRect(DEFAULT_VIEWPORT, 400, 200, 200, 200, { x: 0, y: 0, w: 80, h: 80 });
+    expect(out).toBe(DEFAULT_VIEWPORT);
   });
 });
 
 describe('viewportFromDragRect', () => {
-  const content: Rect = { x: 0, y: 0, w: 400, h: 200 };
+  // Pane and frame share an aspect ratio, so there are no black bars.
+  const size = [400, 200, 400, 200] as const;
 
   it('returns the input viewport when the drag is too small (< 6px)', () => {
     const vp: Viewport = { zoom: 1, cx: 0.5, cy: 0.5 };
-    const out = viewportFromDragRect(vp, content, { x: 10, y: 10, w: 5, h: 100 });
+    const out = viewportFromDragRect(vp, ...size, { x: 10, y: 10, w: 5, h: 100 });
     expect(out).toBe(vp);
-    const out2 = viewportFromDragRect(vp, content, { x: 10, y: 10, w: 100, h: 5 });
+    const out2 = viewportFromDragRect(vp, ...size, { x: 10, y: 10, w: 100, h: 5 });
     expect(out2).toBe(vp);
   });
 
-  it('returns the input viewport when content has zero dimensions', () => {
+  it('returns the input viewport when the pane has zero dimensions', () => {
     const vp: Viewport = { zoom: 1, cx: 0.5, cy: 0.5 };
-    const zero: Rect = { x: 0, y: 0, w: 0, h: 200 };
-    expect(viewportFromDragRect(vp, zero, { x: 0, y: 0, w: 50, h: 50 })).toBe(vp);
+    expect(viewportFromDragRect(vp, 0, 200, 400, 200, { x: 0, y: 0, w: 50, h: 50 })).toBe(vp);
   });
 
   it('a drag matching the entire content rect produces zoom ~= 1 centred', () => {
     const vp: Viewport = { zoom: 1, cx: 0.5, cy: 0.5 };
-    const out = viewportFromDragRect(vp, content, { x: 0, y: 0, w: 400, h: 200 });
+    const out = viewportFromDragRect(vp, ...size, { x: 0, y: 0, w: 400, h: 200 });
     expect(out.zoom).toBeCloseTo(1, 10);
     expect(out.cx).toBeCloseTo(0.5, 10);
     expect(out.cy).toBeCloseTo(0.5, 10);
@@ -198,7 +222,7 @@ describe('viewportFromDragRect', () => {
   it('a half-width, half-height marquee at the centre zooms to 2x at the centre', () => {
     // fw = fh = 0.5 → frac = 0.5 → newZoom = 2
     const vp: Viewport = { zoom: 1, cx: 0.5, cy: 0.5 };
-    const out = viewportFromDragRect(vp, content, { x: 100, y: 50, w: 200, h: 100 });
+    const out = viewportFromDragRect(vp, ...size, { x: 100, y: 50, w: 200, h: 100 });
     expect(out.zoom).toBeCloseTo(2, 10);
     expect(out.cx).toBeCloseTo(0.5, 10);
     expect(out.cy).toBeCloseTo(0.5, 10);
@@ -207,14 +231,14 @@ describe('viewportFromDragRect', () => {
   it('uses the larger of fw/fh so the marquee stays fully visible (no distortion)', () => {
     // fw = 0.5, fh = 0.25 → frac = 0.5 → newZoom = 2 (not 4)
     const vp: Viewport = { zoom: 1, cx: 0.5, cy: 0.5 };
-    const out = viewportFromDragRect(vp, content, { x: 100, y: 75, w: 200, h: 50 });
+    const out = viewportFromDragRect(vp, ...size, { x: 100, y: 75, w: 200, h: 50 });
     expect(out.zoom).toBeCloseTo(2, 10);
   });
 
   it('upper-left quadrant marquee centres on that quadrant', () => {
     // marquee 0..200 x 0..100 → fx=0,fy=0,fw=0.5,fh=0.5 → centre at (0.25,0.25), zoom 2
     const vp: Viewport = { zoom: 1, cx: 0.5, cy: 0.5 };
-    const out = viewportFromDragRect(vp, content, { x: 0, y: 0, w: 200, h: 100 });
+    const out = viewportFromDragRect(vp, ...size, { x: 0, y: 0, w: 200, h: 100 });
     expect(out.zoom).toBeCloseTo(2, 10);
     expect(out.cx).toBeCloseTo(0.25, 10);
     expect(out.cy).toBeCloseTo(0.25, 10);
@@ -223,7 +247,7 @@ describe('viewportFromDragRect', () => {
   it('clamps the resulting viewport into bounds', () => {
     // tiny marquee in upper-left → high zoom; ensure cx,cy clamped
     const vp: Viewport = { zoom: 1, cx: 0.5, cy: 0.5 };
-    const out = viewportFromDragRect(vp, content, { x: 0, y: 0, w: 10, h: 10 });
+    const out = viewportFromDragRect(vp, ...size, { x: 0, y: 0, w: 10, h: 10 });
     const half = 0.5 / out.zoom;
     expect(out.cx).toBeGreaterThanOrEqual(half - 1e-10);
     expect(out.cx).toBeLessThanOrEqual(1 - half + 1e-10);
@@ -236,7 +260,7 @@ describe('viewportFromDragRect', () => {
     // vp zoom=2 centred → visible region is normalized [0.25..0.75]
     // Drag matching whole content → newZoom = 2 (unchanged), centre stays at 0.5
     const vp: Viewport = { zoom: 2, cx: 0.5, cy: 0.5 };
-    const out = viewportFromDragRect(vp, content, { x: 0, y: 0, w: 400, h: 200 });
+    const out = viewportFromDragRect(vp, ...size, { x: 0, y: 0, w: 400, h: 200 });
     expect(out.zoom).toBeCloseTo(2, 10);
     expect(out.cx).toBeCloseTo(0.5, 10);
     expect(out.cy).toBeCloseTo(0.5, 10);
