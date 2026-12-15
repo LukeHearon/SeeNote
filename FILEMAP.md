@@ -85,6 +85,8 @@ Quick reference for agents. One phrase per file.
 - `components/CanvasVideoPlayer.tsx` — frame-accurate canvas renderer driven by VideoFrameSource (Accurate / Mixed-with-selection); draws the cached frame ≤ current media time
 - `utils/VideoElementEngine.ts` — playback transport backed by a `<video>` element playing its own audio (Fast mode); mirrors the AudioEngine interface
 - `utils/VideoFrameSource.ts` — frame-accurate decoder (WebCodecs) and frame cache for the canvas path; reads only the sample table up front, then each decode's frame bytes on demand
+- `utils/videoFrameRenderer.ts` — puts a VideoFrame on a canvas (main view and minimap); measures once and uses WebGL (raw NV12/I420 planes, shader conversion) where 2D drawImage converts in software, as on WebKitGTK
+- `utils/decoderWarmup.ts` (+ `decoderWarmup.worker.ts`) — touches WebCodecs from a worker at window mount, so the first video open doesn't freeze the main thread loading GStreamer (~1.6 s on Linux)
 - `utils/mp4Boxes.ts` — byte-level MP4 helpers for that: top-level box scan (find `moov` without loading the file), read batching, segment merging
 - `utils/videoZoom.ts` — zoom math: where the picture sits in the pane, marquee → viewport, pan clamping
 

@@ -19,10 +19,12 @@ interface CanvasVideoPlayerProps {
 /**
  * Renders video frames from a VideoFrameSource onto a canvas. The canvas is
  * sized to its container (CSS-driven); each rAF tick we match the backing
- * store to the displayed size and call frameSource.drawAt(ctx, t).
+ * store to the displayed size and call frameSource.drawAt(canvas, t). The
+ * canvas's context (2D or WebGL) is created by the frame renderer on the first
+ * draw — see utils/videoFrameRenderer.
  *
  * Ticking every frame is cheap: frameSource.drawAt is an O(log N) cache lookup
- * and only draws when the frame, size or zoom changed. The container's size
+ * and the renderer only draws when the frame, size or zoom changed. The container's size
  * comes from a ResizeObserver rather than a layout read per tick. The decode
  * pipeline runs independently in the frame source.
  */
@@ -35,11 +37,6 @@ export default function CanvasVideoPlayer({ frameSource, getFrameTime, onDebugLo
     const container = containerRef.current;
     if (!canvas || !container) {
       onDebugLog?.(`[canvasvp] mount: canvas=${!!canvas} container=${!!container}`, 'error');
-      return;
-    }
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      onDebugLog?.('[canvasvp] getContext(2d) returned null', 'error');
       return;
     }
     onDebugLog?.('[canvasvp] rAF loop starting');
@@ -64,7 +61,7 @@ export default function CanvasVideoPlayer({ frameSource, getFrameTime, onDebugLo
         lastH = targetH;
         onDebugLog?.(`[canvasvp] canvas sized ${targetW}x${targetH} (container=${rect.width}x${rect.height} dpr=${dpr})`);
       }
-      frameSource.drawAt(ctx, getFrameTime());
+      frameSource.drawAt(canvas, getFrameTime());
       ticks++;
       cancelFrame = requestFrame(tick);
     };

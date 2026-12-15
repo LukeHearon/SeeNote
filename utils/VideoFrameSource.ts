@@ -15,7 +15,7 @@
  * ── Data flow ──────────────────────────────────────────────────────────────────
  *   open:   ftyp+moov bytes → MP4Box.js → sample table (offset/size/cts per frame)
  *   decode: byte ranges of the needed samples → VideoDecoder → VideoFrame cache
- *   draw:   VideoFrame cache → canvas.drawImage
+ *   draw:   VideoFrame cache → canvas (see videoFrameRenderer)
  *
  * Only the `moov` box is parsed, once. Frame bytes are read on demand straight
  * from the file by offset (see utils/mp4Boxes.ts), so the file is never held in
@@ -40,7 +40,8 @@
  */
 
 import { createFile, DataStream, Endianness, type ISOFile, type Sample, type Track, type MP4BoxBuffer } from 'mp4box';
-import { DEFAULT_VIEWPORT, drawLetterboxed, pictureRect, type Viewport } from './videoZoom';
+import { DEFAULT_VIEWPORT, computeContentRect, pictureRect, type Viewport } from './videoZoom';
+import { rendererFor } from './videoFrameRenderer';
 import { getExt } from '../constants';
 import {
   codecFamily, isNonReferenceSample, keyframeAlignedEnd, keyframeAtOrBefore, mergeSegments, planReadBatches, scanTopLevelBoxes,
@@ -148,9 +149,9 @@ export class VideoFrameSource {
   private frameBytesMeasured = false;
   /** Current zoom/pan viewport applied by drawAt. Default = whole frame. */
   private viewport: Viewport = DEFAULT_VIEWPORT;
-  /** What the last drawAt put on screen, so an unchanged frame isn't redrawn
-   *  every animation frame while paused. */
-  private lastDrawn: { frame: VideoFrame; w: number; h: number; viewport: Viewport } | null = null;
+  /** The frame the last drawAt asked for. Eviction spares it, so the canvas
+   *  can still be repainted before the next decode. */
+  private onScreen: VideoFrame | null = null;
   /** When non-null, drawAt renders the frame nearest this time instead of the
    *  live playhead — used during paused seeks so intermediate GOP frames don't
    *  flash on the canvas before the target frame is decoded. */
@@ -393,27 +394,21 @@ export class VideoFrameSource {
     return true;
   }
 
-  /** Draw the cached frame nearest to (but not after) tSec into ctx. If no
-   *  suitable frame is cached, we draw the earliest frame we have to avoid
-   *  a blank canvas — better stale than empty. */
-  drawAt(ctx: CanvasRenderingContext2D, tSec: number): void {
+  /** Draw the cached frame nearest to (but not after) tSec onto `canvas`. If
+   *  no suitable frame is cached, we draw the earliest frame we have to avoid
+   *  a blank canvas — better stale than empty. Cheap to call every animation
+   *  frame: the renderer skips a draw that would change nothing. */
+  drawAt(canvas: HTMLCanvasElement, tSec: number): void {
     this.currentPlayheadSec = tSec;
     const frame = this.currentFrame(this.frozenDisplaySec ?? undefined);
     if (!frame) return;
-
-    const canvas = ctx.canvas;
-    const last = this.lastDrawn;
-    if (last && last.frame === frame && last.w === canvas.width && last.h === canvas.height
-      && last.viewport === this.viewport) return;
-    this.lastDrawn = { frame, w: canvas.width, h: canvas.height, viewport: this.viewport };
     const frameW = frame.displayWidth || this.width;
     const frameH = frame.displayHeight || this.height;
-    // Draw the whole frame scaled and let the canvas clip it, rather than the
-    // 9-arg source-rect crop: WKWebView (Tauri/macOS) ignores the source
-    // rectangle for VideoFrame sources, which would draw the frame unzoomed.
+    // The whole frame is placed per the zoom/pan viewport; the canvas clips
+    // whatever overflows it.
     const dst = pictureRect(this.viewport, canvas.width, canvas.height, frameW, frameH);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(frame, dst.x, dst.y, dst.w, dst.h);
+    this.onScreen = frame;
+    rendererFor(canvas).draw(frame, dst, { x: 0, y: 0, w: frameW, h: frameH }, frameW, frameH);
   }
 
   /** Update the zoom/pan viewport. Cheap — applied on the next rAF draw. */
@@ -421,14 +416,15 @@ export class VideoFrameSource {
     this.viewport = vp;
   }
 
-  /** Draw the *whole* current frame (ignoring the viewport) fitted into a
-   *  w×h context — used by the minimap viewfinder. */
-  drawThumbnail(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  /** Draw the *whole* current frame (ignoring the viewport) letterboxed onto
+   *  `canvas` — used by the minimap viewfinder. */
+  drawThumbnail(canvas: HTMLCanvasElement): void {
     const frame = this.currentFrame();
     if (!frame) return;
     const frameW = frame.displayWidth || this.width;
     const frameH = frame.displayHeight || this.height;
-    drawLetterboxed(ctx, frame, w, h, frameW, frameH);
+    const dst = computeContentRect(canvas.width, canvas.height, frameW, frameH);
+    rendererFor(canvas).draw(frame, dst, { x: 0, y: 0, w: frameW, h: frameH }, frameW, frameH);
   }
 
   getDimensions(): { width: number; height: number } {
@@ -740,7 +736,7 @@ export class VideoFrameSource {
     const kept: VideoFrame[] = [];
     for (const f of this.frameCache) {
       const t = f.timestamp ?? 0;
-      if (f === this.lastDrawn?.frame || keep.some(r => t >= r.start && t <= r.end)) {
+      if (f === this.onScreen || keep.some(r => t >= r.start && t <= r.end)) {
         kept.push(f);
       } else {
         try { f.close(); } catch { /* */ }
@@ -774,7 +770,7 @@ export class VideoFrameSource {
     for (const pass of [false, true]) { // pass 1 spares pinned frames; pass 2 doesn't
       for (const { i, ts } of order) {
         if (this.approxCacheBytes <= this.memoryEvictTarget) break;
-        if (drop.has(i) || this.frameCache[i] === this.lastDrawn?.frame || (!pass && this.inPinned(ts))) continue;
+        if (drop.has(i) || this.frameCache[i] === this.onScreen || (!pass && this.inPinned(ts))) continue;
         drop.add(i);
         this.approxCacheBytes -= this.bytesPerFrame;
       }

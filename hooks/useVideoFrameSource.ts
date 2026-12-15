@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { VideoFrameSource, canUseFrameSource } from '../utils/VideoFrameSource';
 import { openVideoByteSource } from '../utils/tauriCommands';
+import { warmVideoDecoder } from '../utils/decoderWarmup';
 import { VideoMode, Selection } from '../types';
 import { Timeline, sourceIntervalOf, sourceRangesAround, sourceRangesForDisplayRange } from '../utils/subsetTimeline';
 
@@ -56,6 +57,9 @@ export function useVideoFrameSource({
   // We don't put the VideoFrameSource itself in state because it owns mutable
   // GPU resources; a simple version counter is enough to switch components.
   const [frameSourceVersion, setFrameSourceVersion] = useState(0);
+  // Load the platform's video decoder off the main thread as soon as the window
+  // mounts, so the first video opened doesn't freeze it (~1.6 s on Linux).
+  useEffect(() => { warmVideoDecoder(); }, []);
   const preZoomExtentRef = useRef<{ startTime: number; endTime: number } | null>(null);
   // True once the current frame source's decoder has reported it has no
   // decoder for this file's codec (see VideoFrameSource.onDecoderUnsupported).

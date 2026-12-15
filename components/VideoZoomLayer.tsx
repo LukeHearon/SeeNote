@@ -26,9 +26,9 @@ interface VideoZoomLayerProps {
   frameH: number;
   toolActive: boolean;
   onToolActiveChange: (active: boolean) => void;
-  /** Draws the whole current frame fitted into a w×h context for the
-   *  minimap. Absent → minimap shows a plain placeholder. */
-  drawThumbnail?: (ctx: CanvasRenderingContext2D, w: number, h: number) => void;
+  /** Draws the whole current frame letterboxed onto the minimap canvas (sized
+   *  before each call). Absent → minimap shows a plain placeholder. */
+  drawThumbnail?: (canvas: HTMLCanvasElement) => void;
   onToggleZoomState?: () => void;
   /** Display-only brightness/contrast, as CSS filter percentages (100 = neutral). */
   brightness: number;
@@ -197,8 +197,6 @@ export default function VideoZoomLayer({
     if (!zoomed || !drawThumbnail) return;
     const canvas = miniCanvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
     let cancelFrame = () => {};
     const dpr = window.devicePixelRatio || 1;
     const tick = () => {
@@ -208,7 +206,7 @@ export default function VideoZoomLayer({
         canvas.width = w;
         canvas.height = h;
       }
-      drawThumbnail(ctx, w, h);
+      drawThumbnail(canvas);
       cancelFrame = requestFrame(tick);
     };
     cancelFrame = requestFrame(tick);
