@@ -40,7 +40,8 @@
  */
 
 import { createFile, DataStream, Endianness, type ISOFile, type Sample, type Track, type MP4BoxBuffer } from 'mp4box';
-import { DEFAULT_VIEWPORT, computeContentRect, drawLetterboxed, regionPx, type Viewport } from './videoZoom';
+import { DEFAULT_VIEWPORT, computeContentRect, regionPx, type Viewport } from './videoZoom';
+import { rendererFor } from './videoFrameRenderer';
 import { getExt } from '../constants';
 import {
   codecFamily, isNonReferenceSample, keyframeAlignedEnd, keyframeAtOrBefore, mergeSegments, planReadBatches, scanTopLevelBoxes,
@@ -148,9 +149,6 @@ export class VideoFrameSource {
   private frameBytesMeasured = false;
   /** Current zoom/pan viewport applied by drawAt. Default = whole frame. */
   private viewport: Viewport = DEFAULT_VIEWPORT;
-  /** What the last drawAt put on screen, so an unchanged frame isn't redrawn
-   *  every animation frame while paused. */
-  private lastDrawn: { frame: VideoFrame; w: number; h: number; viewport: Viewport } | null = null;
   /** When non-null, drawAt renders the frame nearest this time instead of the
    *  live playhead — used during paused seeks so intermediate GOP frames don't
    *  flash on the canvas before the target frame is decoded. */
@@ -403,19 +401,14 @@ export class VideoFrameSource {
     return true;
   }
 
-  /** Draw the cached frame nearest to (but not after) tSec into ctx. If no
-   *  suitable frame is cached, we draw the earliest frame we have to avoid
-   *  a blank canvas — better stale than empty. */
-  drawAt(ctx: CanvasRenderingContext2D, tSec: number): void {
+  /** Draw the cached frame nearest to (but not after) tSec onto `canvas`. If
+   *  no suitable frame is cached, we draw the earliest frame we have to avoid
+   *  a blank canvas — better stale than empty. Cheap to call every animation
+   *  frame: the renderer skips a draw that would change nothing. */
+  drawAt(canvas: HTMLCanvasElement, tSec: number): void {
     this.currentPlayheadSec = tSec;
     const frame = this.currentFrame(this.frozenDisplaySec ?? undefined);
     if (!frame) return;
-
-    const canvas = ctx.canvas;
-    const last = this.lastDrawn;
-    if (last && last.frame === frame && last.w === canvas.width && last.h === canvas.height
-      && last.viewport === this.viewport) return;
-    this.lastDrawn = { frame, w: canvas.width, h: canvas.height, viewport: this.viewport };
     const frameW = frame.displayWidth || this.width;
     const frameH = frame.displayHeight || this.height;
     // The whole frame letterboxes into this display rect; the zoomed
@@ -423,23 +416,7 @@ export class VideoFrameSource {
     // only the visible portion changes — keeping playhead/frame sync intact.
     const dst = computeContentRect(canvas.width, canvas.height, frameW, frameH);
     const src = regionPx(this.viewport, frameW, frameH);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    // Use clip + 5-arg drawImage (whole frame scaled) instead of 9-arg
-    // source-rect cropping: WKWebView (Tauri/macOS) ignores the source
-    // rectangle for VideoFrame sources, which would draw the full frame
-    // unzoomed. Scaling the entire frame and clipping to dst is equivalent
-    // and uses only the well-supported draw path.
-    const scale = dst.w / src.w; // == dst.h / src.h (aspect preserved)
-    const fullW = frameW * scale;
-    const fullH = frameH * scale;
-    const originX = dst.x - src.x * scale;
-    const originY = dst.y - src.y * scale;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(dst.x, dst.y, dst.w, dst.h);
-    ctx.clip();
-    ctx.drawImage(frame, originX, originY, fullW, fullH);
-    ctx.restore();
+    rendererFor(canvas).draw(frame, dst, src, frameW, frameH);
   }
 
   /** Update the zoom/pan viewport. Cheap — applied on the next rAF draw. */
@@ -447,14 +424,15 @@ export class VideoFrameSource {
     this.viewport = vp;
   }
 
-  /** Draw the *whole* current frame (ignoring the viewport) fitted into a
-   *  w×h context — used by the minimap viewfinder. */
-  drawThumbnail(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  /** Draw the *whole* current frame (ignoring the viewport) letterboxed onto
+   *  `canvas` — used by the minimap viewfinder. */
+  drawThumbnail(canvas: HTMLCanvasElement): void {
     const frame = this.currentFrame();
     if (!frame) return;
     const frameW = frame.displayWidth || this.width;
     const frameH = frame.displayHeight || this.height;
-    drawLetterboxed(ctx, frame, w, h, frameW, frameH);
+    const dst = computeContentRect(canvas.width, canvas.height, frameW, frameH);
+    rendererFor(canvas).draw(frame, dst, { x: 0, y: 0, w: frameW, h: frameH }, frameW, frameH);
   }
 
   getDimensions(): { width: number; height: number } {

@@ -268,14 +268,16 @@ export default function VideoPane({
   // samples the live <video> element. computeContentRect keeps the same
   // letterbox math both paths and the main view use.
   const drawThumbnail = useCallback(
-    (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+    (canvas: HTMLCanvasElement) => {
       if (usingCanvas && frameSource) {
-        frameSource.drawThumbnail(ctx, w, h);
+        frameSource.drawThumbnail(canvas);
         return;
       }
       const v = fallbackVideoRef.current;
-      if (v && v.videoWidth > 0) {
-        drawLetterboxed(ctx, v, w, h, v.videoWidth, v.videoHeight);
+      // null if the canvas path already gave this canvas a WebGL context
+      const ctx = canvas.getContext('2d');
+      if (ctx && v && v.videoWidth > 0) {
+        drawLetterboxed(ctx, v, canvas.width, canvas.height, v.videoWidth, v.videoHeight);
       }
     },
     [usingCanvas, frameSource],
