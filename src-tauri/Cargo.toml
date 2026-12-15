@@ -59,6 +59,11 @@ zip = "2"
 tar = "0.4"
 flate2 = "1"
 
+# Total RAM via sysctl, to size the video frame cache (commands/diagnostics.rs).
+# Already in the tree through other crates.
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
 # Build dependencies optimized even in dev builds.
 #
 # Audio decoding and FFT live entirely in dependencies (symphonia, rustfft), and

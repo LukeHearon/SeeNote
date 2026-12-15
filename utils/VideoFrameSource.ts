@@ -43,8 +43,9 @@ import { createFile, DataStream, Endianness, type ISOFile, type Sample, type Tra
 import { DEFAULT_VIEWPORT, computeContentRect, pictureRect, type Viewport } from './videoZoom';
 import { rendererFor } from './videoFrameRenderer';
 import { getExt } from '../constants';
+import { invoke } from '@tauri-apps/api/core';
 import {
-  codecFamily, isNonReferenceSample, keyframeAlignedEnd, keyframeAtOrBefore, mergeSegments, planReadBatches, scanTopLevelBoxes,
+  codecFamily, isNonReferenceSample, keyframeAlignedEnd, keyframeAtOrBefore, mergeSegments, nextKeyframeEnd, planReadBatches, scanTopLevelBoxes,
   type ByteSource, type CodecFamily,
 } from './mp4Boxes';
 
@@ -53,11 +54,25 @@ export type { ByteSource } from './mp4Boxes';
 const DEFAULT_WINDOW_BEFORE_SEC = 2;
 const DEFAULT_WINDOW_AFTER_SEC = 30;
 const GiB = 1024 * 1024 * 1024;
+/** The machine's RAM in GB, from the Rust side. WebKit (macOS, Linux) has no
+ *  navigator.deviceMemory, so without this every Mac and Linux machine was
+ *  sized as a 4 GB one. Null until known, or where Rust can't tell (Windows,
+ *  where WebView2 reports deviceMemory anyway). */
+let systemRamGb: number | null = null;
+export function setSystemMemoryBytes(bytes: number | null | undefined): void {
+  if (typeof bytes === 'number' && bytes > 0) systemRamGb = bytes / GiB;
+}
+try {
+  invoke<number | null>('system_memory_bytes').then(setSystemMemoryBytes, () => { /* not in Tauri */ });
+} catch { /* not in Tauri */ }
+
 /** Real bytes of decoded frames to hold, measured per frame — a software-decoded
  *  1080p I420 frame is ~3 MB, so 2.5 GiB is ~27 s of 1080p. Scaled to the
- *  machine: navigator.deviceMemory is RAM in GB, rounded and capped at 8. */
+ *  machine's RAM: from Rust where it can tell, else navigator.deviceMemory (GB,
+ *  rounded and capped at 8), else assumed 4. */
 function memoryBudgetBytes(): number {
-  const gb = (typeof navigator !== 'undefined' && (navigator as { deviceMemory?: number }).deviceMemory) || 4;
+  const gb = systemRamGb
+    ?? ((typeof navigator !== 'undefined' && (navigator as { deviceMemory?: number }).deviceMemory) || 4);
   if (gb >= 8) return 2.5 * GiB;
   if (gb >= 4) return 1.5 * GiB;
   return 0.75 * GiB;
@@ -141,8 +156,10 @@ export class VideoFrameSource {
     token: number; segs: { keyIdx: number; endIdx: number }[]; wanted: TimeRange[]; promise: Promise<boolean>;
   } | null = null;
   private approxCacheBytes = 0;
-  private readonly memoryBudget = memoryBudgetBytes();
-  private readonly memoryEvictTarget = this.memoryBudget * MEMORY_EVICT_TARGET_FRACTION;
+  // Getters, not fields: the RAM size arrives asynchronously at startup, and a
+  // source opened before it lands should still grow to the real budget.
+  private get memoryBudget(): number { return memoryBudgetBytes(); }
+  private get memoryEvictTarget(): number { return this.memoryBudget * MEMORY_EVICT_TARGET_FRACTION; }
   /** Bytes one decoded frame holds. Starts as an estimate; replaced by the
    *  first decoded frame's real allocation size. */
   private bytesPerFrame = 0;
@@ -454,6 +471,12 @@ export class VideoFrameSource {
    *  re-decoding this GOP. See keyframeAlignedEnd. */
   keyframeAlignedEnd(startSec: number, desiredEndSec: number, hardEndSec: number): number {
     return keyframeAlignedEnd(this.keyTimes, startSec, desiredEndSec, hardEndSec, this.getFrameDuration());
+  }
+
+  /** Where a chunk from `startSec` must end to stop just before the next
+   *  keyframe, or null past the last one. See nextKeyframeEnd. */
+  nextKeyframeEnd(startSec: number): number | null {
+    return nextKeyframeEnd(this.keyTimes, startSec, this.getFrameDuration());
   }
 
   /** Seconds of video the frame cache holds before it starts evicting. Decoding

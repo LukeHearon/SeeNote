@@ -7,6 +7,7 @@ import { createCurrentTimeStore } from '../utils/currentTimeStore';
 import { SpectrogramHandle } from '../components/Spectrogram';
 import { Selection, VideoMode, PlaybackTransport } from '../types';
 import { Timeline, sourceRangesForDisplayRange } from '../utils/subsetTimeline';
+import { shouldWaitForKeyframe } from '../utils/prefetchPlan';
 import { DEFAULT_UI_SETTINGS } from '../constants';
 import type { TimeDisplayUnit, ElapsedTimeDisplayUnit } from '../utils/helpers';
 import type { useExamplePlayer } from './useExamplePlayer';
@@ -227,7 +228,8 @@ export function usePlaybackTransport({
       const dur = sel && chunkStart < sel.end ? Math.min(fileDur, sel.end) : fileDur;
       // Never decode further ahead of the playhead than the frame cache holds:
       // past that, each new frame evicts one that is about to be shown.
-      const hardEnd = Math.min(dur, currentTimeRef.current + prefetchHorizon(src));
+      const horizon = prefetchHorizon(src);
+      const hardEnd = Math.min(dur, currentTimeRef.current + horizon);
       let chunkEnd = Math.min(chunkStart + PREFETCH_CHUNK_SEC, hardEnd);
       if (chunkStart >= chunkEnd) return;
       const ranges = timeline
@@ -243,6 +245,17 @@ export function usePlaybackTransport({
           ? timeline.spans[timeline.spanIndexAtDisplay(chunkEnd - 1e-6)].srcEnd
           : Infinity;
         const hardSrc = Math.min(spanEnd, last.end + (hardEnd - chunkEnd));
+        // If only the horizon keeps this chunk from reaching the next keyframe,
+        // wait: a later tick, with the playhead further on, can end it there.
+        // The next onTimeUpdate retries, as the chunk isn't marked busy.
+        if (shouldWaitForKeyframe({
+          nextKeyEndSrc: src.nextKeyframeEnd(last.start),
+          hardSrc,
+          reachSrc: Math.min(spanEnd, last.end + (dur - chunkEnd)),
+          srcToDisplay: chunkEnd - last.end,
+          horizonSec: horizon,
+          bufferedTo: prevBufferedTo,
+        })) return;
         const aligned = src.keyframeAlignedEnd(last.start, last.end, hardSrc);
         if (aligned > last.start && aligned !== last.end) {
           chunkEnd += aligned - last.end;

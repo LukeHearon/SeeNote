@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { scanTopLevelBoxes, planReadBatches, mergeSegments, keyframeAtOrBefore, keyframeAlignedEnd, isNonReferenceSample, codecFamily, type ByteSource } from '../utils/mp4Boxes';
+import { scanTopLevelBoxes, planReadBatches, mergeSegments, keyframeAtOrBefore, keyframeAlignedEnd, nextKeyframeEnd, isNonReferenceSample, codecFamily, type ByteSource } from '../utils/mp4Boxes';
 
 /** An in-memory ByteSource that counts reads. */
 function memSource(bytes: Uint8Array) {
@@ -212,5 +212,18 @@ describe('isNonReferenceSample', () => {
   it('honours 2-byte length prefixes', () => {
     const nal = new Uint8Array([0x00, 0x03, 0x01, 0xaa, 0xbb]);
     expect(isNonReferenceSample(nal, 2, 'avc')).toBe(true);
+  });
+});
+
+describe('nextKeyframeEnd', () => {
+  const keys = [0, 8, 16];
+  const fd = 1 / 30;
+  it('is half a frame before the first keyframe after the start', () => {
+    expect(nextKeyframeEnd(keys, 3, fd)).toBeCloseTo(8 - fd / 2);
+    // Starting on a keyframe: the next one, not its own.
+    expect(nextKeyframeEnd(keys, 8 - fd / 2, fd)).toBeCloseTo(16 - fd / 2);
+  });
+  it('is null after the last keyframe', () => {
+    expect(nextKeyframeEnd(keys, 17, fd)).toBeNull();
   });
 });
