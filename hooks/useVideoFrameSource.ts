@@ -4,8 +4,10 @@ import { toMediaUrl } from '../utils/tauriCommands';
 import { VideoMode, Selection } from '../types';
 import { Timeline, sourceIntervalOf, sourceRangesForDisplayRange } from '../utils/subsetTimeline';
 
-/** Longest stretch of video decoded before play starts (see prerollVideo). */
-const PREROLL_MAX_SEC = 2;
+/** Longest stretch of video decoded before play starts (see prerollVideo).
+ *  Short on purpose: the rolling prefetch keeps decoding once play starts, at
+ *  ~20x real time, so waiting for more only delays the start. */
+const PREROLL_MAX_SEC = 0.5;
 
 interface UseVideoFrameSourceArgs {
   // Track identity / mode mirrors, read inside async opens & the mode-change effect.

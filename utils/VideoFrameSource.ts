@@ -108,7 +108,12 @@ export class VideoFrameSource {
    *  their results when this no longer matches their captured token. */
   private rangeToken = 0;
   private approxCacheBytes = 0;
+  /** Memory one decoded frame holds, for the cache budget. Measured from the
+   *  first frame: hardware decoders return compact 4:2:0 frames (~3 MB at
+   *  1080p), and counting them as RGBA (~8 MB) capped the cache at ~8 s of
+   *  video and made it throw away frames it was about to show. */
   private bytesPerFrame = 0;
+  private frameSizeMeasured = false;
   /** Current zoom/pan viewport applied by drawAt. Default = whole frame. */
   private viewport: Viewport = DEFAULT_VIEWPORT;
   /** What the last drawAt put on screen, so an unchanged frame isn't redrawn
@@ -198,7 +203,9 @@ export class VideoFrameSource {
     this.trackTimescale = track.timescale;
     this.width = track.video?.width ?? track.track_width;
     this.height = track.video?.height ?? track.track_height;
-    this.bytesPerFrame = this.width * this.height * 4;
+    // A first guess (4:2:0, as hardware decoders output) until the first
+    // decoded frame reports its real size — see onDecodedFrame.
+    this.bytesPerFrame = Math.ceil(this.width * this.height * 1.5);
     this.samples = file.getTrackSamplesInfo(track.id);
     if (this.samples.length === 0) throw new Error('video track has no samples');
 
@@ -511,6 +518,16 @@ export class VideoFrameSource {
       const mid = (lo + hi) >>> 1;
       if ((this.frameCache[mid].timestamp ?? 0) < ts) lo = mid + 1;
       else hi = mid;
+    }
+    if (!this.frameSizeMeasured) {
+      this.frameSizeMeasured = true;
+      try {
+        const bytes = frame.allocationSize();
+        if (bytes > 0) {
+          this.bytesPerFrame = bytes;
+          this.opts.onDebugLog?.(`[video] frame format=${frame.format} ${(bytes / 1048576).toFixed(1)}MB/frame; cache holds ~${Math.floor(MEMORY_BUDGET_BYTES / bytes)} frames`);
+        }
+      } catch { /* keep the estimate */ }
     }
     this.frameCache.splice(lo, 0, frame);
     this.approxCacheBytes += this.bytesPerFrame;

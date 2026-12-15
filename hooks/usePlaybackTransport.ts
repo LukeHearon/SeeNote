@@ -175,7 +175,12 @@ export function usePlaybackTransport({
       // when t > prevBufferedTo causes ensureRange to overlap the just-completed
       // chunk, forcing a re-decode of already-cached frames.
       const chunkStart = prevBufferedTo;
-      const axisEnd = (timelineRef ? timelineRef.current.duration : durationRef.current) || chunkStart + PREFETCH_CHUNK_SEC;
+      let axisEnd = (timelineRef ? timelineRef.current.duration : durationRef.current) || chunkStart + PREFETCH_CHUNK_SEC;
+      // A play inside a selection stops at its end and loops back to its start
+      // (whose frames are pinned), so nothing past the end will be shown.
+      const sel = selectionRef.current;
+      const t = currentTimeRef.current;
+      if (sel && t >= sel.start && t < sel.end) axisEnd = Math.min(axisEnd, sel.end);
       const chunkEnd = Math.min(chunkStart + PREFETCH_CHUNK_SEC, axisEnd);
       if (chunkStart >= chunkEnd) return;
       const ranges = timelineRef
