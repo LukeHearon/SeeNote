@@ -357,6 +357,24 @@ export function displayOfNearestKept(timeline: Timeline, src: number): number {
 }
 
 /**
+ * The source ranges playback around source position `src` visits: the display
+ * window [d − before, d + after] (d = `src` on the display axis) mapped back into
+ * the file. Under a subset the next half-minute of playback can be scattered
+ * across the whole file, so this — not a straight window around `src` — is what
+ * the video frame cache keeps resident. Identity: the straight window.
+ */
+export function sourceRangesAround(
+  timeline: Timeline,
+  src: number,
+  before: number,
+  after: number,
+): { start: number; end: number }[] {
+  if (timeline.identity) return [{ start: src - before, end: src + after }];
+  const d = displayOfNearestKept(timeline, src);
+  return sourceRangesForDisplayRange(timeline, Math.max(0, d - before), d + after);
+}
+
+/**
  * The source-time interval a display interval names — what a readout shows the
  * user, since every time they can act on outside the app (a note, an export, a
  * position in the file) is a source time.

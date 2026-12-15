@@ -1,10 +1,10 @@
 import { useMemo, useRef, type MutableRefObject } from 'react';
 import { BuzzdetectData, Selection, VideoMode } from '../types';
+import { subsetVideoMode } from '../utils/videoPlaybackMode';
 import type { BuzzdetectApi } from './useBuzzdetect';
 import { subsetTimelineFor, subsetBuzzdetectData, subsetCriteriaFrom, type SubsetCriteria } from '../utils/buzzdetectSubset';
 import { subsetStats, type SubsetStats } from '../utils/buzzdetectStats';
 import { sameTimeline, sourceIntervalOf, type Timeline } from '../utils/subsetTimeline';
-import { subsetVideoMode } from '../utils/videoPlaybackMode';
 
 const EMPTY_STRING_LIST: string[] = [];
 

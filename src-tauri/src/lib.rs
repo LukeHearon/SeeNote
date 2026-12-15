@@ -136,6 +136,8 @@ pub fn run() {
             commands::scan::set_scan_priority_folder,
             commands::filesystem::write_text_file,
             commands::filesystem::read_text_file,
+            commands::filesystem::read_video_range,
+            commands::filesystem::video_file_size,
             commands::filesystem::open_directory_dialog,
             commands::filesystem::open_directory_dialog_at,
             commands::filesystem::save_file_dialog,

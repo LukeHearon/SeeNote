@@ -46,17 +46,47 @@ interface UsePlaybackTransportArgs {
 
 type TimelineRef = React.MutableRefObject<Timeline> | undefined;
 
-/** Seconds of playback each rolling-prefetch step decodes. */
+/** Seconds of playback each rolling video prefetch decodes. */
 const PREFETCH_CHUNK_SEC = 5;
-/** Start the next step when the playhead is this close to the buffer edge. */
-const PREFETCH_LEAD_SEC = 6;
+/** Kick the next prefetch once the playhead is this close to the buffer edge. */
+const PREFETCH_LEAD_SEC = 10;
+/** The same under a subset, where every kept span is decoded from its own
+ *  keyframe: a chunk can take nearly as long to decode as to play, so the
+ *  buffer needs more slack to ride out a slow stretch. */
+const SUBSET_PREFETCH_LEAD_SEC = 20;
+
+/** Share of the frame cache's capacity the prefetch may fill ahead of the
+ *  playhead; the rest holds the frames just behind it and a pinned selection. */
+const PREFETCH_CAPACITY_FRACTION = 0.7;
+
+/** How far ahead of the playhead (display seconds) prefetch may decode. */
+function prefetchHorizon(src: VideoFrameSource): number {
+  const cap = src.residentCapacitySec();
+  return cap > 0 ? cap * PREFETCH_CAPACITY_FRACTION : 2 * PREFETCH_CHUNK_SEC;
+}
+
+/** Kick the next chunk once the playhead is this close to the buffer edge —
+ *  no more than half the horizon, so a chunk always has room after the edge. */
+function prefetchLead(timelineRef: TimelineRef, src: VideoFrameSource): number {
+  const base = timelineRef && !timelineRef.current.identity ? SUBSET_PREFETCH_LEAD_SEC : PREFETCH_LEAD_SEC;
+  return Math.min(base, prefetchHorizon(src) / 2);
+}
+/** Paused seeks closer together than this are a scrub in progress (a drag, a
+ *  held arrow key): each shows only its keyframe until the scrub settles. */
+const SCRUB_RAPID_MS = 200;
+/** Quiet time after the last scrub seek before the exact frame is decoded. */
+const SCRUB_SETTLE_MS = 120;
 
 // Everything this hook holds a clock for — currentTimeRef, the selection, the
 // duration it clamps against — is DISPLAY time. VideoFrameSource is the one
 // consumer that isn't: it decodes and caches frames by real position in the
-// file. Play starts and the rolling prefetch go through prerollVideo /
-// sourceRangesForDisplayRange, which split a display window into the source
-// ranges it covers (several, under a subset); single instants go through this.
+// file, so every time handed to it has to be converted first. This helper
+// is that conversion for single instants (seek targets, frozen frames).
+//
+// Under a subset the two axes differ and the frame source stays live (the
+// effective mode is Accurate — see subsetVideoMode), so this conversion is
+// load-bearing. Windows of PLAYBACK (preroll, rolling prefetch) are converted
+// with sourceRangesForDisplayRange instead, since they can cross joins.
 function toSourceTime(timelineRef: TimelineRef, t: number): number {
   return timelineRef ? timelineRef.current.toSource(t) : t;
 }
@@ -160,45 +190,71 @@ export function usePlaybackTransport({
   // to (the canvas preroll await), when `transport.isActive` is still false. A
   // seek in that window must restart playback rather than cancel it.
   const playPendingRef = useRef(false);
+  // Rapid-scrub detection for paused seeks (see SCRUB_RAPID_MS).
+  const lastPausedSeekAtRef = useRef(0);
+  const scrubSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (scrubSettleTimerRef.current !== null) clearTimeout(scrubSettleTimerRef.current);
+  }, []);
 
   // Create engine on mount, destroy on unmount
   useEffect(() => {
     // Kick a video prefetch chunk starting at prevBufferedTo. Chains immediately
     // when the chunk finishes so decode pipelines ahead of the playhead even when
-    // VideoToolbox takes longer than the chunk's playback duration (dense GOPs).
+    // decoding takes longer than the chunk's playback duration (dense GOPs, or a
+    // software decoder on a slow machine).
     //
-    // videoPrefetchEndRef — the buffer edge — is DISPLAY time, the axis playback
-    // runs on: the next PREFETCH_CHUNK_SEC of what will PLAY. Under a subset that
-    // window is cut into the source ranges it covers, decoded in order, so the
-    // frames after a cut are ready before the playhead reaches it.
+    // videoPrefetchEndRef — the buffer edge — is DISPLAY time, like the playhead
+    // it is compared against (prerollVideo sets it the same way). Each chunk is
+    // the next PREFETCH_CHUNK_SEC of playback, mapped to source ranges: under a
+    // subset that is the next kept spans wherever they sit in the file, so the
+    // picture is already decoded when playback crosses a join.
     const kickVideoPrefetch = (prevBufferedTo: number) => {
       const src = frameSourceRef.current;
       if (!src || videoPrefetchBusyRef.current) return;
       // Always start from the buffer edge, not max(edge, t). Starting from t
-      // when t > prevBufferedTo causes ensureRange to overlap the just-completed
-      // chunk, forcing a re-decode of already-cached frames.
+      // when t > prevBufferedTo causes the chunk to overlap the just-completed
+      // one, forcing a re-decode of already-cached frames. The all-cached
+      // fast-path in ensureRanges handles frames at prevBufferedTo already cached.
       const chunkStart = prevBufferedTo;
-      let axisEnd = (timelineRef ? timelineRef.current.duration : durationRef.current) || chunkStart + PREFETCH_CHUNK_SEC;
-      // A play inside a selection stops at its end and loops back to its start
-      // (whose frames are pinned), so nothing past the end will be shown.
+      const timeline = timelineRef?.current;
+      // Playback bounded by a selection stops at its end, so frames past it are
+      // never shown. Decoding them anyway is worse than wasted on a loop: under
+      // memory pressure they're the farthest-future frames, evicted first, and
+      // decoded all over again on every replay.
       const sel = selectionRef.current;
-      const t = currentTimeRef.current;
-      if (sel && t >= sel.start && t < sel.end) axisEnd = Math.min(axisEnd, sel.end);
-      const chunkEnd = Math.min(chunkStart + PREFETCH_CHUNK_SEC, axisEnd);
+      const fileDur = (timeline ? timeline.duration : durationRef.current) || chunkStart + PREFETCH_CHUNK_SEC;
+      const dur = sel && chunkStart < sel.end ? Math.min(fileDur, sel.end) : fileDur;
+      // Never decode further ahead of the playhead than the frame cache holds:
+      // past that, each new frame evicts one that is about to be shown.
+      const hardEnd = Math.min(dur, currentTimeRef.current + prefetchHorizon(src));
+      let chunkEnd = Math.min(chunkStart + PREFETCH_CHUNK_SEC, hardEnd);
       if (chunkStart >= chunkEnd) return;
-      const ranges = timelineRef
-        ? sourceRangesForDisplayRange(timelineRef.current, chunkStart, chunkEnd)
+      const ranges = timeline
+        ? sourceRangesForDisplayRange(timeline, chunkStart, chunkEnd)
         : [{ start: chunkStart, end: chunkEnd }];
+      // End the chunk just before a keyframe, so the NEXT chunk starts on one
+      // rather than re-decoding this GOP's frames from its keyframe — most of a
+      // chunk's work on long-GOP video. Stretches or shrinks the last range to
+      // get there, within hardEnd and, under a subset, the kept span it is in.
+      const last = ranges[ranges.length - 1];
+      if (last) {
+        const spanEnd = timeline && !timeline.identity
+          ? timeline.spans[timeline.spanIndexAtDisplay(chunkEnd - 1e-6)].srcEnd
+          : Infinity;
+        const hardSrc = Math.min(spanEnd, last.end + (hardEnd - chunkEnd));
+        const aligned = src.keyframeAlignedEnd(last.start, last.end, hardSrc);
+        if (aligned > last.start && aligned !== last.end) {
+          chunkEnd += aligned - last.end;
+          last.end = aligned;
+        }
+      }
       videoPrefetchBusyRef.current = true;
       videoPrefetchEndRef.current = chunkEnd;
-      (async () => {
-        for (const r of ranges) {
-          // Superseded (a seek, a scrub): these frames aren't buffered after all.
-          if (!(await src.ensureRange(r.start, r.end, 'rollingPrefetch'))) return false;
-        }
-        return true;
-      })()
-        .then(done => { if (!done) videoPrefetchEndRef.current = currentTimeRef.current; })
+      src.ensureRanges(ranges, 'rollingPrefetch')
+        // Superseded (a seek's preroll, a selection warm): those frames may not
+        // have been decoded, so pull the edge back for the next tick to retry.
+        .then((done) => { if (!done && videoPrefetchEndRef.current === chunkEnd) videoPrefetchEndRef.current = prevBufferedTo; })
         .catch(() => { videoPrefetchEndRef.current = prevBufferedTo; })
         .finally(() => {
           videoPrefetchBusyRef.current = false;
@@ -206,8 +262,10 @@ export function usePlaybackTransport({
           // Chain immediately: don't wait for the next onTimeUpdate tick.
           // If the decode took longer than playback, the playhead may already
           // be close to the new buffer edge — kick the next chunk now.
+          // Only while playing: a decode now cancels any it supersedes, and a
+          // chain left running after pause would cancel a paused scrub's.
           const buf = videoPrefetchEndRef.current;
-          if (currentTimeRef.current + PREFETCH_LEAD_SEC >= buf) kickVideoPrefetch(buf);
+          if (src && engineRef.current?.isActive && currentTimeRef.current + prefetchLead(timelineRef, src) >= buf) kickVideoPrefetch(buf);
         });
     };
 
@@ -245,12 +303,13 @@ export function usePlaybackTransport({
         // Refs read current values inside this once-mounted closure.
         const mode = videoModeRef.current;
         const canvasLive = wantsCanvasRenderer(mode, selectionRef.current !== null);
-        if (canvasLive && !videoPrefetchBusyRef.current) {
+        const fsrc = frameSourceRef.current;
+        if (canvasLive && fsrc && !videoPrefetchBusyRef.current) {
           const bufferedTo = videoPrefetchEndRef.current;
-          // A seek far behind the edge leaves the edge where it was; restart
+          // A seek far past the edge leaves the edge where it was; restart
           // from the playhead rather than decoding the stretch it skipped.
           if (bufferedTo < t - 1) kickVideoPrefetch(t);
-          else if (t + PREFETCH_LEAD_SEC >= bufferedTo) kickVideoPrefetch(bufferedTo);
+          else if (t + prefetchLead(timelineRef, fsrc) >= bufferedTo) kickVideoPrefetch(bufferedTo);
         }
       },
       onPlaying,
@@ -377,6 +436,8 @@ export function usePlaybackTransport({
       // before any frame renders). The <video>-element transport decodes itself,
       // and audio-only tracks have no frames, so both skip the wait.
       if (frameSourceRef.current && !usesVideoTransport()) {
+          // Display time: prerollVideo maps it to source ranges itself, so a
+          // first stretch that crosses subset joins is decoded on both sides.
           await prerollVideo(startSec, sel?.end);
           if (token !== playTokenRef.current) return; // user interrupted
       }
@@ -412,22 +473,48 @@ export function usePlaybackTransport({
           const scrubEnd = Math.min(srcTime + 0.5, srcDuration || srcTime + 0.5);
           frameSourceRef.current.notifyPlayhead(srcTime);
           if (!wasPlaying && !usesVideoTransport()) {
-              frameSourceRef.current.freezeDisplayAt(toSourceTime(timelineRef, prevTime));
+              const fs = frameSourceRef.current;
               setIsBuffering(true);
               const token = ++playTokenRef.current;
-              frameSourceRef.current.ensureRange(srcTime, scrubEnd, 'seekScrub')
-                .then(() => {
-                    if (token === playTokenRef.current) {
-                        frameSourceRef.current?.clearDisplayFreeze();
-                        setIsBuffering(false);
-                    }
-                })
-                .catch(() => {
-                    if (token === playTokenRef.current) {
-                        frameSourceRef.current?.clearDisplayFreeze();
-                        setIsBuffering(false);
-                    }
-                });
+              const decodeExact = (retry = true) => {
+                  const settle = () => {
+                      if (token === playTokenRef.current && frameSourceRef.current === fs) {
+                          fs.clearDisplayFreeze();
+                          setIsBuffering(false);
+                      }
+                  };
+                  fs.ensureRange(srcTime, scrubEnd, 'seekScrub').then((done) => {
+                      // Superseded by an unrelated decode (e.g. the selection
+                      // warm) while this seek is still current: try once more —
+                      // the target frame may never have been decoded.
+                      if (!done && retry && token === playTokenRef.current && frameSourceRef.current === fs) decodeExact(false);
+                      else settle();
+                  }, settle);
+              };
+              const nowMs = performance.now();
+              const rapid = nowMs - lastPausedSeekAtRef.current < SCRUB_RAPID_MS;
+              lastPausedSeekAtRef.current = nowMs;
+              if (scrubSettleTimerRef.current !== null) clearTimeout(scrubSettleTimerRef.current);
+              scrubSettleTimerRef.current = null;
+              if (rapid) {
+                  // Mid-scrub: decoding to the exact frame costs up to a whole
+                  // GOP and the next seek would cancel it anyway. Show the
+                  // keyframe at/before the target instead — one frame, cheap —
+                  // so the picture follows the scrub, and decode the exact frame
+                  // once the seeks stop.
+                  const kt = fs.keyframeTimeAtOrBefore(srcTime);
+                  fs.freezeDisplayAt(kt);
+                  fs.ensureRange(kt, kt, 'scrubPreview').catch(() => {});
+                  scrubSettleTimerRef.current = setTimeout(() => {
+                      scrubSettleTimerRef.current = null;
+                      if (token === playTokenRef.current && frameSourceRef.current === fs) decodeExact();
+                  }, SCRUB_SETTLE_MS);
+              } else {
+                  // Hold the pre-seek frame until the target is decoded, so the
+                  // GOP's intermediate frames don't flash past.
+                  fs.freezeDisplayAt(toSourceTime(timelineRef, prevTime));
+                  decodeExact();
+              }
           } else if (!wasPlaying) {
               frameSourceRef.current.ensureRange(srcTime, scrubEnd, 'seekScrub')
                 .catch(() => {});

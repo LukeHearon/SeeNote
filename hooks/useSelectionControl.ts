@@ -70,7 +70,7 @@ export function useSelectionControl({
       // frames are indexed by position in the file, so the display-time
       // selection converts first.
       const src = selectionToSource(s);
-      frameSourceRef.current?.pinSelectionRange(src.start, src.end);
+      frameSourceRef.current?.pinSelectionRanges([src]);
       if (pointerHeldRef.current) {
         bindPendingRef.current = true;
       } else {

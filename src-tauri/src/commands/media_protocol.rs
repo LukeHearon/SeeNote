@@ -16,7 +16,7 @@
 // Every response is a bounded slice of the file. wry needs the whole body in
 // memory, so an open-ended range (`bytes=N-`, which media elements send) gets at
 // most MAX_CHUNK back — a 206 whose Content-Range says so, which media elements
-// and VideoFrameSource's reader both follow up on.
+// follow up on.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};

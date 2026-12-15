@@ -1,12 +1,12 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { VideoFrameSource, canUseFrameSource } from '../utils/VideoFrameSource';
-import { toMediaUrl } from '../utils/tauriCommands';
+import { openVideoByteSource } from '../utils/tauriCommands';
 import { VideoMode, Selection } from '../types';
-import { Timeline, sourceIntervalOf, sourceRangesForDisplayRange } from '../utils/subsetTimeline';
+import { Timeline, sourceIntervalOf, sourceRangesAround, sourceRangesForDisplayRange } from '../utils/subsetTimeline';
 
 /** Longest stretch of video decoded before play starts (see prerollVideo).
- *  Short on purpose: the rolling prefetch keeps decoding once play starts, at
- *  ~20x real time, so waiting for more only delays the start. */
+ *  Short on purpose: the rolling prefetch keeps decoding once play starts, so
+ *  waiting for more only delays the start. */
 const PREROLL_MAX_SEC = 0.5;
 
 interface UseVideoFrameSourceArgs {
@@ -98,12 +98,10 @@ export function useVideoFrameSource({
       ? sourceRangesForDisplayRange(timeline, startSec, end)
       : [{ start: startSec, end }];
     const t0 = performance.now();
-    let complete = true;
-    for (const r of ranges) {
-      try {
-        if (!(await source.ensureRange(r.start, r.end, 'prerollVideo'))) { complete = false; break; }
-      } catch { complete = false; break; /* canvas shows stale frame on error */ }
-    }
+    let complete = false;
+    try {
+      complete = await source.ensureRanges(ranges, 'prerollVideo');
+    } catch { /* canvas shows stale frame on error */ }
     addLog(`[preroll] ${startSec.toFixed(3)}-${end.toFixed(3)}s (${ranges.length} range${ranges.length === 1 ? '' : 's'}) in ${(performance.now() - t0).toFixed(0)}ms`);
     videoPrefetchEndRef.current = complete ? end : startSec;
   }, [addLog, durationRef, timelineRef]);
@@ -141,7 +139,6 @@ export function useVideoFrameSource({
 
     if (wantsFrameSource && !has) {
       if (openingTrackRef.current === trackPath) return;  // already opening this one
-      const url = toMediaUrl(trackPath);
       const expectedTrack = trackPath;
       const gen = ++openGenRef.current;
       openingTrackRef.current = trackPath;
@@ -150,14 +147,19 @@ export function useVideoFrameSource({
         try {
           const source = new VideoFrameSource({
             onDebugLog: addLog,
-            getTimeline: timelineRef ? () => timelineRef.current : undefined,
             onDecoderUnsupported: () => {
               if (trackPathRef.current === expectedTrack && gen === openGenRef.current) setFrameSourceDecodeError(true);
             },
           });
-          await source.open(url);
+          await source.open(await openVideoByteSource(expectedTrack));
           if (gen !== openGenRef.current || trackPathRef.current !== expectedTrack) { source.close(); return; }
           openingTrackRef.current = null;
+          // Keep resident what the next stretch of PLAYBACK visits — under a
+          // subset, kept spans scattered across the file rather than a straight
+          // window. Reads the ref on every eviction, so it follows the timeline.
+          if (timelineRef) {
+            source.setRetainPolicy((ph, before, after) => sourceRangesAround(timelineRef.current, ph, before, after));
+          }
           frameSourceRef.current = source;
           setFrameSourceVersion(v => v + 1);
           // The frame at the playhead is decoded by usePlaybackTransport, which
