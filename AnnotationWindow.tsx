@@ -844,8 +844,11 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
     // placeholder as "this recording has no labels" and drop its match list
     // mid-walk. The ref itself is deliberately not state (it's on the
     // persistence path), hence the mirror.
-    setAnnotationsLoadedTrack(loadedAnnotationsRef.current?.trackPath ?? null);
-  }, [annotations, trackPath]);
+    // Compared first: this runs on every step of an annotation drag, and setting
+    // an unchanged value can still run this whole component again.
+    const loadedTrack = loadedAnnotationsRef.current?.trackPath ?? null;
+    if (loadedTrack !== annotationsLoadedTrack) setAnnotationsLoadedTrack(loadedTrack);
+  }, [annotations, trackPath]); // eslint-disable-line react-hooks/exhaustive-deps
   // Earliest and latest annotation start on the display axis, for the
   // prev/next-annotation enablement below: that's a question about what the
   // user can navigate to on screen, and the playhead it's compared against is a
@@ -1272,7 +1275,9 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
   );
   // A real selection region supersedes the set (a drag, a click, Shift+arrows);
   // so does moving to another track.
-  useEffect(() => { if (selection) setMultiIdsRaw(m => (m.length ? [] : m)); }, [selection]);
+  // Checked here rather than in an updater: this runs on every step of a drag, and
+  // an updater that returns its input still runs this whole component again.
+  useEffect(() => { if (selection && multiIdsRaw.length) setMultiIdsRaw([]); }, [selection]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setMultiIdsRaw([]); }, [annotationsLoadedTrack]);
   // Make exactly `ids` the selection: from two up the set takes over, one is
   // the ordinary single selection, none clears. Shift-click and the right-drag
@@ -1479,6 +1484,12 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
     },
   });
 
+  const { filenameTimeFormat, filenameTimeOffsetSeparator } = project.settings;
+  const filenameTimeInfo = useMemo(
+    () => ({ pattern: filenameTimeFormat ?? '', offsetSeparator: filenameTimeOffsetSeparator, dateTimeFormat }),
+    [filenameTimeFormat, filenameTimeOffsetSeparator, dateTimeFormat],
+  );
+
   // Where the view's left edge sits, for a spectrogram that a pop-out or pop-in
   // is about to remount in a box of another width.
   const { scrollLeft: viewLeft, pixelsPerSecond: viewPps } = viewportStoreRef.current.get();
@@ -1569,11 +1580,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
               : undefined,
             onImportAnnotations: handleImportAnnotations,
             nonMediaFiles: allNonMediaFiles,
-            filenameTimeInfo: {
-              pattern: project.settings.filenameTimeFormat ?? '',
-              offsetSeparator: project.settings.filenameTimeOffsetSeparator,
-              dateTimeFormat,
-            },
+            filenameTimeInfo,
             enteredFolderPath: project?.preferences.enteredFolderPath ?? null,
             onEnteredFolderChange: handleEnteredFolderChange,
             onHeaderState: handleFileTreeHeaderState,
@@ -1703,6 +1710,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
               isProcessing,
               isBuffering,
               getFrameTime,
+              currentTimeStore: currentTimeStoreRef.current,
               onDebugLog: addLog,
               onDurationChange: setDuration,
               videoMode,

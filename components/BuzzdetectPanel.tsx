@@ -21,6 +21,7 @@ import { clamp, decimalsForTimes, formatTimeForUnit, TimeDisplayUnit } from '../
 import type { DateTimeFormat } from '../utils/datetimeDisplay';
 import { timeToX, xToTime } from '../utils/viewportTransform';
 import { syncCanvasBitmap, onDprChange } from '../utils/canvasDpr';
+import { movePlayheadLine, playheadLineStyle } from '../utils/playheadLine';
 import type { FrameUnit } from '../utils/binIndex';
 import {
   frameRangeForTimeSpan,
@@ -41,6 +42,7 @@ import { formatRatePercent, maxUnitRates, niceRateCeiling } from '../utils/buzzd
 import { buzzdetectPanel as buzzdetectCopy } from '../copy/ui';
 import { tooltips } from '../copy/tooltips';
 import { useNonPassiveWheel } from '../hooks/useNonPassiveWheel';
+import { useDirtyFrame } from '../hooks/useDirtyFrame';
 import { startDragSession } from '../utils/dragSession';
 import { renderStrip, StripParams, MIN_UNIT_BOUNDARY_PX } from './buzzdetect/stripPainter';
 import { addWindowListener } from '../utils/windowRegistry';
@@ -48,6 +50,7 @@ import { addWindowListener } from '../utils/windowRegistry';
 // Above this many visible bins, average them into groups to keep the drawn
 // polyline near this point count instead of a scratchy per-bin path.
 const MAX_LINE_POINTS = 1000;
+const PLAYHEAD_STYLE = playheadLineStyle(1, 'rgba(255,255,255,0.45)');
 // Narrower than this, a per-frame dot is no longer legible as its own marker.
 const MIN_DOT_PX = 4;
 // Default for the isolation prop: a module-level constant rather than a fresh
@@ -215,6 +218,17 @@ export default function BuzzdetectPanel({
   // plus a full data-canvas redraw), and the state exists only to drive the DOM
   // readout — updated through `setHover` below, which drops no-op moves.
   const hoverRangeRef = useRef<FrameUnit | null>(null);
+  // `drawDirty` covers the data canvas, `overlayDirty` the selection and hover on
+  // top of it, `playheadDirty` the playhead line. See the draws below for why.
+  const drawDirtyRef = useRef(true);
+  const overlayDirtyRef = useRef(true);
+  const playheadDirtyRef = useRef(true);
+  const { markDirty } = useDirtyFrame(() => {
+    if (drawDirtyRef.current) { drawRef.current(); drawDirtyRef.current = false; }
+    if (overlayDirtyRef.current) { drawOverlayRef.current(); overlayDirtyRef.current = false; }
+    else if (playheadDirtyRef.current) placePlayhead();
+    playheadDirtyRef.current = false;
+  });
   const [hoverRange, setHoverRange] = useState<FrameUnit | null>(null);
   // The one neuron the cursor is pointing AT, when it's near enough to a
   // neuron's point to have meant it — the readout narrows to that neuron.
@@ -709,15 +723,21 @@ export default function BuzzdetectPanel({
     ctx.drawImage(strip, (st.originScroll - scrollLeft) * dpr, 0);
   }, [data, activeAutoYRange, yAxisOverride, binWidthOverride, seriesMode, subsetActive, subsetJoins, minSegmentSec, activeTimeline, reportAutoValues, onAutoBinWidthChange, viewportStore, enabled, activationPrefix, detectionPrefix, validCountPrefix, anyDetectedPrefix, neuronColors, thresholdOf, offsetOf, adjusting, rateRescaled, onAutoYRangeChange, isolatedNeurons, areaSize]);
 
-  // Overlay canvas: the playhead line and the hover band, aligned to the same
-  // time→pixel transform as the main canvas. Kept separate so playback ticks
-  // (~50/s) and mouse moves repaint only these cheap shapes instead of the
-  // whole data-driven canvas above (which was causing visible flicker/jank
-  // during playback, and made merely moving the cursor cost as much as a pan).
+  // The playhead line, over both canvases. A playback tick (~50/s) moves only this.
+  const playheadRef = useRef<HTMLDivElement>(null);
+  const placePlayhead = useCallback(() => {
+    const { scrollLeft, pixelsPerSecond } = viewportStore.get();
+    movePlayheadLine(playheadRef.current, timeToX(currentTimeStore.get(), scrollLeft, pixelsPerSecond), areaSize.width);
+  }, [viewportStore, currentTimeStore, areaSize]);
+
+  // Overlay canvas: the selection and the hover band, aligned to the same
+  // time→pixel transform as the main canvas. Kept separate so mouse moves repaint
+  // only these cheap shapes instead of the whole data-driven canvas above (which
+  // made merely moving the cursor cost as much as a pan).
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
-  useEffect(() => { overlayDirtyRef.current = true; }, [selection]);
+  useEffect(() => markDirty(overlayDirtyRef), [selection, markDirty]);
 
   const drawOverlay = useCallback(() => {
     const canvas = overlayCanvasRef.current;
@@ -766,40 +786,29 @@ export default function BuzzdetectPanel({
       }
     }
 
-    const px = timeToX(currentTimeStore.get(), scrollLeft, pixelsPerSecond);
-    if (px >= 0 && px <= width) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(px, 0); ctx.lineTo(px, h);
-      ctx.stroke();
-    }
     ctx.restore();
-  }, [data, viewportStore, currentTimeStore, areaSize]);
+    placePlayhead();
+  }, [data, viewportStore, placePlayhead, areaSize]);
 
-  // Self-scheduling rAF loop, split into two dirty flags — matches the
+  // Drawn on demand, split into two dirty flags — matches the
   // spectrogram's draw/overlay split: `drawDirty` covers the expensive
   // data-driven canvas (redrawn on data/viewport/threshold changes),
-  // `overlayDirty` covers only the playhead line (redrawn every playback tick).
-  // Without the split, every ~50Hz currentTime tick was re-running the full
-  // canvas — including the per-frame darken-overlay scan — which is what made
-  // the playhead visibly janky during playback.
+  // `overlayDirty` covers the selection and hover band. The playhead line is
+  // neither: it is an element of its own, so a playback tick repaints no canvas.
   const drawRef = useRef(draw);
-  const drawDirtyRef = useRef(true);
   useLayoutEffect(() => {
     drawRef.current = draw;
-    drawDirtyRef.current = true;
+    markDirty(drawDirtyRef);
     // A new `draw` means one of its inputs changed, and every one of them
     // changes what the strip holds — so the strip cannot be blitted again.
     stripRef.current.valid = false;
-  }, [draw]);
+  }, [draw, markDirty]);
 
   const drawOverlayRef = useRef(drawOverlay);
-  const overlayDirtyRef = useRef(true);
   useLayoutEffect(() => {
     drawOverlayRef.current = drawOverlay;
-    overlayDirtyRef.current = true;
-  }, [drawOverlay]);
+    markDirty(overlayDirtyRef);
+  }, [drawOverlay, markDirty]);
 
   // Single entry point for hover changes: repaint the overlay, and update the
   // readout's state only when the range actually moved (compared by value —
@@ -810,9 +819,9 @@ export default function BuzzdetectPanel({
     if (prev === r) return;
     if (prev && r && prev.tStart === r.tStart && prev.tEnd === r.tEnd) return;
     hoverRangeRef.current = r;
-    overlayDirtyRef.current = true;
+    markDirty(overlayDirtyRef);
     setHoverRange(r);
-  }, []);
+  }, [markDirty]);
 
   // Redraw on spectrogram pan/zoom/resize without any React render. The store is
   // published from the end of the spectrogram's own rAF tick, so drawing right
@@ -825,26 +834,15 @@ export default function BuzzdetectPanel({
     drawOverlayRef.current();
     overlayDirtyRef.current = false;
   }), [viewportStore]);
-  // Playback ticks only move the playhead line — no need to touch the data canvas.
-  useEffect(() => currentTimeStore.subscribe(() => { overlayDirtyRef.current = true; }), [currentTimeStore]);
+  // Playback ticks only move the playhead line — no need to touch either canvas.
+  useEffect(() => currentTimeStore.subscribe(() => markDirty(playheadDirtyRef)), [currentTimeStore, markDirty]);
   // A dpr change (webview zoom, a move to a display with a different scale
   // factor) leaves the CSS box — and so the ResizeObserver — alone, but the
   // bitmaps now need resizing. Redrawing does that.
   useEffect(() => onDprChange(() => {
-    drawDirtyRef.current = true;
-    overlayDirtyRef.current = true;
-  }), []);
-
-  useEffect(() => {
-    let raf: number;
-    const tick = () => {
-      if (drawDirtyRef.current) { drawRef.current(); drawDirtyRef.current = false; }
-      if (overlayDirtyRef.current) { drawOverlayRef.current(); overlayDirtyRef.current = false; }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, []);
+    markDirty(drawDirtyRef);
+    markDirty(overlayDirtyRef);
+  }), [markDirty]);
 
   // Keep canvases sized to the drawing area.
   useEffect(() => {
@@ -1084,6 +1082,7 @@ export default function BuzzdetectPanel({
         >
           <canvas ref={canvasRef} className="absolute top-0 left-0 w-full h-full pointer-events-none" />
           <canvas ref={overlayCanvasRef} className="absolute top-0 left-0 w-full h-full pointer-events-none" />
+          <div ref={playheadRef} style={PLAYHEAD_STYLE} />
 
           {showBaselineToggle && (
             <button

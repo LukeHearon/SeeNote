@@ -144,6 +144,12 @@ export function useChunkRenderer({
   useEffect(() => chunkCache?.subscribe(() => onChunkArrivedRef.current()), [chunkCache]);
 
   // Main canvas: draws spectrogram data only.
+  // Only a fallback for the first draw, before the live zoom ref is set, so a zoom
+  // step's commit mustn't give `draw` a new identity: that repainted the whole
+  // background a second time for a zoom the live ref had already drawn.
+  const pixelsPerSecondPropRef = useRef(pixelsPerSecondProp);
+  pixelsPerSecondPropRef.current = pixelsPerSecondProp;
+
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
     let offscreen = offscreenCanvasRef.current;
@@ -163,7 +169,7 @@ export function useChunkRenderer({
     // frame during playback rather than being gated by the React state cycle.
     // Both come from refs so the pair is always from the same zoom level.
     const scrollLeft = scrollLeftRef.current;
-    const pixelsPerSecond = pixelsPerSecondRef.current || pixelsPerSecondProp;
+    const pixelsPerSecond = pixelsPerSecondRef.current || pixelsPerSecondPropRef.current;
     const startTime = scrollLeft / pixelsPerSecond;
     const endTime = startTime + cssWidth / pixelsPerSecond;
 
@@ -594,7 +600,7 @@ export function useChunkRenderer({
       isBuildingRef.current = building;
       setIsBuilding(building);
     }
-  }, [chunkCache, sampleRate, scrollLeftRef, pixelsPerSecondRef, pixelsPerSecondProp, duration, timeline, settings.fftSize, settings.minFreq, settings.maxFreq, settings.frequencyScale, settings.displayFloor, settings.displayCeil, isProcessing, canvasRef, offscreenCanvasRef, setIsBuilding]);
+  }, [chunkCache, sampleRate, scrollLeftRef, pixelsPerSecondRef, duration, timeline, settings.fftSize, settings.minFreq, settings.maxFreq, settings.frequencyScale, settings.displayFloor, settings.displayCeil, isProcessing, canvasRef, offscreenCanvasRef, setIsBuilding]);
 
   return { draw };
 }

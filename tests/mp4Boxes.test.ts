@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { scanTopLevelBoxes, planReadBatches, mergeSegments, keyframeAtOrBefore, keyframeAlignedEnd, isNonReferenceSample, codecFamily, type ByteSource } from '../utils/mp4Boxes';
+import { scanTopLevelBoxes, planReadBatches, mergeSegments, keyframeAtOrBefore, keyframeAlignedEnd, isNonReferenceSample, codecFamily, decoderAcceleration, type ByteSource } from '../utils/mp4Boxes';
 
 /** An in-memory ByteSource that counts reads. */
 function memSource(bytes: Uint8Array) {
@@ -212,5 +212,17 @@ describe('isNonReferenceSample', () => {
   it('honours 2-byte length prefixes', () => {
     const nal = new Uint8Array([0x00, 0x03, 0x01, 0xaa, 0xbb]);
     expect(isNonReferenceSample(nal, 2, 'avc')).toBe(true);
+  });
+});
+
+describe('decoderAcceleration', () => {
+  it('keeps Windows off the GPU decoder, whose frame pool the cache would exhaust', () => {
+    expect(decoderAcceleration('avc', true)).toBe('prefer-software');
+    expect(decoderAcceleration('other', true)).toBe('prefer-software');
+  });
+
+  it('leaves the choice to the webview elsewhere, and for HEVC, which has no software decoder', () => {
+    expect(decoderAcceleration('avc', false)).toBe('no-preference');
+    expect(decoderAcceleration('hevc', true)).toBe('no-preference');
   });
 });

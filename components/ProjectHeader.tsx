@@ -4,6 +4,7 @@ import SyncControls from './SyncControls';
 import { tooltips } from '../copy/tooltips';
 import { debugConsole } from '../copy/ui';
 import { showHelpPage } from '../utils/helpChannel';
+import { memoWithHandlers } from '../utils/memoWithHandlers';
 
 interface Props {
   name: string;
@@ -25,7 +26,7 @@ interface Props {
 }
 
 /** The annotation window's header: back, refresh, project name/settings, sync, debug, help. */
-export default function ProjectHeader({ name, nameGradientColors, onClose, onRefreshAll, onOpenProjectSettings, onOpenDebug, sync }: Props) {
+function ProjectHeader({ name, nameGradientColors, onClose, onRefreshAll, onOpenProjectSettings, onOpenDebug, sync }: Props) {
   return (
     <header className="flex-none h-16 bg-slate-800 border-b border-slate-700 flex items-center px-4 justify-between select-none z-50 relative" data-help-target="toolbar">
       <div className="flex items-center space-x-4">
@@ -89,3 +90,5 @@ export default function ProjectHeader({ name, nameGradientColors, onClose, onRef
     </header>
   );
 }
+
+export default memoWithHandlers(ProjectHeader);

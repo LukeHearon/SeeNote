@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, RefObject } from 'react';
+import { createFrameRequest } from '../utils/frameRequest';
 
 /**
  * Runs `sync` whenever the container scrolls (at most once per animation
@@ -19,18 +20,15 @@ export function useScrollSync(
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    let raf = 0;
-    const onScroll = () => {
-      if (raf) return;
-      raf = requestAnimationFrame(() => { raf = 0; sync(el); });
-    };
+    const frame = createFrameRequest(() => sync(el));
+    const onScroll = frame.request;
     el.addEventListener('scroll', onScroll, { passive: true });
     const ro = new ResizeObserver(() => sync(el));
     ro.observe(el);
     return () => {
       el.removeEventListener('scroll', onScroll);
       ro.disconnect();
-      if (raf) cancelAnimationFrame(raf);
+      frame.cancel();
     };
   }, [containerRef, sync]);
 }

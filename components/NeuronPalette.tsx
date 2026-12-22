@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memoWithHandlers } from '../utils/memoWithHandlers';
 import { Eye, EyeOff, Focus, Palette, Pin, PinOff, RotateCcw, Scissors, Settings } from 'lucide-react';
 import { BuzzdetectData, BuzzdetectSeriesMode } from '../types';
 import { BUZZDETECT_PALETTE, defaultBuzzdetectThreshold } from '../constants';
@@ -490,4 +491,4 @@ function NeuronPalette({
   );
 }
 
-export default React.memo(NeuronPalette);
+export default memoWithHandlers(NeuronPalette);

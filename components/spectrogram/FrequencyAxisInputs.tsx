@@ -3,6 +3,7 @@ import { RotateCcw } from 'lucide-react';
 import { SpectrogramSettings } from '../../types';
 import { clampFreqRange, formatFreqHz, parseFreqHz } from '../../utils/audioProcessing';
 import { useDraftField } from '../../hooks/useDraftField';
+import { memoWithHandlers } from '../../utils/memoWithHandlers';
 import { frequencyAxisInputs as copy } from '../../copy/ui';
 
 // Two number boxes docked on the frequency axis — max at the top of the scale,
@@ -13,7 +14,7 @@ import { frequencyAxisInputs as copy } from '../../copy/ui';
 // Focused, it shows the raw Hz for editing and accepts either form on the way
 // back in: "8000" or "8k". A reset arrow appears on hover once the edge is off
 // its limit (0 Hz for min, nyquist for max).
-export default function FrequencyAxisInputs({
+function FrequencyAxisInputs({
   minFreq,
   maxFreq,
   sampleRate,
@@ -84,3 +85,5 @@ export default function FrequencyAxisInputs({
     </>
   );
 }
+
+export default memoWithHandlers(FrequencyAxisInputs);

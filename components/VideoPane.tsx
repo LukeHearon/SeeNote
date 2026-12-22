@@ -7,6 +7,7 @@ import { VideoFrameSource } from '../utils/VideoFrameSource';
 import { wantsCanvasRenderer, displayVideoMode, isVideoElementTransport } from '../utils/videoPlaybackMode';
 import { useHotkeys } from '../hooks/useHotkeys';
 import type { VideoMode } from '../types';
+import type { CurrentTimeStore } from '../utils/currentTimeStore';
 import { isLinux } from '../utils/platform';
 import {
   DEFAULT_VIEWPORT,
@@ -48,6 +49,8 @@ interface VideoPaneProps {
    *  subset the caller converts first (see utils/subsetTimeline). Only the
    *  canvas path uses it; the <video> element owns its own clock. */
   getFrameTime: () => number;
+  /** Ticks as the playhead moves, for the canvas path's redraws. */
+  currentTimeStore: CurrentTimeStore;
   onDebugLog: (msg: string, type?: 'info' | 'error') => void;
   onDurationChange?: (d: number) => void;
   /** Active video-rendering mode. Determines which player is mounted and
@@ -78,6 +81,7 @@ export default function VideoPane({
   isProcessing,
   isBuffering,
   getFrameTime,
+  currentTimeStore,
   onDebugLog,
   onDurationChange,
   videoMode,
@@ -306,6 +310,7 @@ export default function VideoPane({
               key={frameSourceVersion}
               frameSource={frameSource!}
               getFrameTime={getFrameTime}
+              currentTimeStore={currentTimeStore}
               onDebugLog={onDebugLog}
             />
           ) : (

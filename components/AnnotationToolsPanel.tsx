@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { memoWithHandlers } from '../utils/memoWithHandlers';
 import { Settings, Trash2, Play, Square, Search, Images, Loader2 } from 'lucide-react';
 import KnifeIcon from './icons/KnifeIcon';
 import UnassignHotkeyIcon from './icons/UnassignHotkeyIcon';
@@ -344,4 +345,4 @@ function AnnotationToolsPanel({
   );
 }
 
-export default React.memo(AnnotationToolsPanel);
+export default memoWithHandlers(AnnotationToolsPanel);

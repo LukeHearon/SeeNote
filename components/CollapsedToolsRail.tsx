@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { memoWithHandlers } from '../utils/memoWithHandlers';
 import { Hammer, Settings } from 'lucide-react';
 import { AnnotationTool } from '../types';
 import { tooltips } from '../copy/tooltips';
@@ -51,4 +52,4 @@ function CollapsedToolsRail({ annotationTools, activeToolKey, onToolActivate, on
   );
 }
 
-export default React.memo(CollapsedToolsRail);
+export default memoWithHandlers(CollapsedToolsRail);

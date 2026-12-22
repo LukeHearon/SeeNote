@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import type { CurrentTimeStore } from '../../utils/currentTimeStore';
 import { clamp, formatTimeForUnit, TimeDisplayUnit } from '../../utils/helpers';
 import { maxDateTimeLength, DateTimeFormat } from '../../utils/datetimeDisplay';
@@ -8,8 +8,8 @@ import { tooltips } from '../../copy/tooltips';
 import { useDraftField } from '../../hooks/useDraftField';
 import { timeReadout as timeReadoutCopy } from '../../copy/ui';
 
-// Live playback-time readout. Subscribes to the currentTime store and holds its
-// own state so it — and not its whole parent — re-renders per tick.
+// Live playback-time readout. Subscribes to the currentTime store and writes its
+// text directly, so a playback tick costs no React render at all.
 // The store is in display time; the readout is in source time, because a time
 // the user might write down or search for has to be a position in the file.
 function LiveTime({ currentTimeStore, unit, trackStartDate, dateTimeFormat, timeline }: {
@@ -19,12 +19,19 @@ function LiveTime({ currentTimeStore, unit, trackStartDate, dateTimeFormat, time
   dateTimeFormat: DateTimeFormat;
   timeline: Timeline;
 }) {
-  const [t, setT] = useState(currentTimeStore.get());
-  useEffect(() => {
-    setT(currentTimeStore.get());
-    return currentTimeStore.subscribe(() => setT(currentTimeStore.get()));
-  }, [currentTimeStore]);
-  return <>{formatTimeForUnit(timeline.toSource(t), unit, 2, trackStartDate, dateTimeFormat)}</>;
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    let shown: string | null = null;
+    const show = () => {
+      const text = formatTimeForUnit(timeline.toSource(currentTimeStore.get()), unit, 2, trackStartDate, dateTimeFormat);
+      if (text === shown || !ref.current) return;
+      shown = text;
+      ref.current.textContent = text;
+    };
+    show();
+    return currentTimeStore.subscribe(show);
+  }, [currentTimeStore, unit, trackStartDate, dateTimeFormat, timeline]);
+  return <span ref={ref} />;
 }
 
 export interface TimeReadoutProps {

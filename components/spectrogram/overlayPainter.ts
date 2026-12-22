@@ -135,16 +135,6 @@ export function paintAnnotationPreview(
   ctx.restore();
 }
 
-export function paintPlayhead(ctx: CanvasRenderingContext2D, x: number, width: number, height: number): void {
-  if (x < 0 || x > width) return;
-  ctx.beginPath();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
-  ctx.lineWidth = 2;
-  ctx.moveTo(x, 0);
-  ctx.lineTo(x, height);
-  ctx.stroke();
-}
-
 export interface TimeRulerParams {
   width: number;
   height: number;

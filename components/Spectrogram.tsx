@@ -23,14 +23,17 @@ import FilterHandles from './spectrogram/FilterHandles';
 import AnnotationOverlay from './spectrogram/AnnotationOverlay';
 import FrequencyAxisInputs from './spectrogram/FrequencyAxisInputs';
 import { paintGutter, paintFrequencyTicks, paintSubsetJoins } from './spectrogram/canvasPainters';
-import { paintSelectionShade, paintMarquee, paintAnnotationPreview, paintPlayhead, paintTimeRuler, paintIdent, paintFilterBand } from './spectrogram/overlayPainter';
+import { paintSelectionShade, paintMarquee, paintAnnotationPreview, paintTimeRuler, paintIdent, paintFilterBand } from './spectrogram/overlayPainter';
+import { movePlayheadLine, playheadLineStyle } from '../utils/playheadLine';
 import { createScrollSyncHub } from '../utils/scrollSyncHub';
 import { useChunkRenderer } from '../hooks/useChunkRenderer';
+import { useDirtyFrame } from '../hooks/useDirtyFrame';
 import { useSpectrogramInteraction } from '../hooks/useSpectrogramInteraction';
 import { useAnnotationJumps } from '../hooks/useAnnotationJumps';
 import { useSpectrogramZoomPan } from '../hooks/useSpectrogramZoomPan';
 import { DIAG_SCROLL, diag } from '../utils/scrollDiag';
 
+const PLAYHEAD_STYLE: React.CSSProperties = { ...playheadLineStyle(2, 'rgba(255, 255, 255, 0.8)'), zIndex: 30 };
 const NO_IDS: readonly string[] = [];
 const NO_SPANS: Selection[] = [];
 import { useAltHeld } from '../hooks/useAltHeld';
@@ -245,7 +248,7 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
   if (!offscreenCanvasRef.current && typeof document !== 'undefined') {
     offscreenCanvasRef.current = document.createElement('canvas');
   }
-  // Overlay canvas: draws playhead, time ruler, ident, and selection darkening.
+  // Overlay canvas: draws time ruler, ident, and selection darkening.
   // Must be above annotation HTML divs (z-30 > annotations z-10/20).
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
   // Band-pass filter darkening canvas: sits BELOW the annotation HTML divs so
@@ -259,8 +262,11 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
   // React state mirroring it. Mirroring meant a commit of this whole subtree on
   // every scroll write, i.e. once per frame throughout playback and panning;
   // every consumer either reads the ref live at draw/event time or is driven
-  // from the rAF loop below, so no render ever needed the value.
+  // from paintFrame below, so no render ever needed the value.
   const scrollLeftRef = useRef(0);
+  // Anything that changes what's on screen marks its layer dirty through this,
+  // which is also what asks for the frame that repaints it (paintFrame, below).
+  const { markDirty, requestFrame } = useDirtyFrame(paintFrame);
   // scrollLeftRef is the source of truth, written synchronously by setScroll.
   // There must be NO backward state→ref sync:
   // React commits from different tasks (wheel vs ResizeObserver) can land out
@@ -273,20 +279,20 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
       if (DIAG_SCROLL) diag(`write  ${_source.padEnd(18)} ${scrollLeftRef.current.toFixed(2)} -> ${v.toFixed(2)}  (d=${(v - scrollLeftRef.current).toFixed(3)})  ppsRef=${pixelsPerSecondRef.current.toFixed(6)} zoomRef=${zoomSecRef.current}`);
     }
     scrollLeftRef.current = v;
-    // Every layer's geometry is a function of scrollLeft, and all three read it
+    // The background and the overlay are drawn from scrollLeft, and both read it
     // live from scrollLeftRef rather than from a prop — so moving the view is
-    // exactly the event that dirties them. Marking them here (not leaning on a
+    // exactly the event that dirties them. (The filter band is a function of
+    // frequency alone, so it isn't.) Marking them here (not leaning on a
     // dep-driven effect) is what makes a paused pan repaint: `draw` takes the
     // scroll through a ref, so its identity does NOT change on a scroll step and
     // the draw/drawYAxis useLayoutEffect below never fires for one. While
     // playing the media-clock tick happened to cover it, which is why panning
     // only ever looked broken when stopped.
-    drawDirtyRef.current = true;
-    overlayDirtyRef.current = true;
-    filterOverlayDirtyRef.current = true;
-  }, []);
+    markDirty(drawDirtyRef);
+    markDirty(overlayDirtyRef);
+  }, [markDirty]);
   // Per-frame scroll sync for the HTML overlay layers (annotation boxes,
-  // selection handles). They register here and the rAF loop below drives them
+  // selection handles). They register here and paintFrame below drives them
   // with the live scroll, in the same frame as the canvas draws — see
   // `utils/scrollSyncHub.ts`.
   const scrollSyncRef = useRef(createScrollSyncHub());
@@ -306,7 +312,11 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
   // Knife guide: a full-height dotted line at the pointer's x, so the cut
   // position reads against the whole spectrogram. Moves with the tool cursor.
   const knifeLineRef = useRef<HTMLDivElement>(null);
-  const toolCursorStateRef = useRef<{ inside: boolean; suppressed: boolean; target: Element | null }>({ inside: false, suppressed: false, target: null });
+  const toolCursorStateRef = useRef<{ inside: boolean; suppressed: boolean; target: Element | null; x: number; y: number }>({ inside: false, suppressed: false, target: null, x: 0, y: 0 });
+  // Placed by transform, not left/top: those invalidate layout, and the next
+  // pointer move's rect read then has to redo it.
+  const toolCursorTransform = () => `translate(${toolCursorStateRef.current.x}px, ${toolCursorStateRef.current.y}px) translate(-50%, -50%)`;
+  const knifeLineTransform = () => `translateX(${toolCursorStateRef.current.x}px)`;
   const applyToolCursorVisibility = () => {
     const st = toolCursorStateRef.current;
     const display = st.inside && !st.suppressed ? 'block' : 'none';
@@ -322,12 +332,14 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
     const el = toolCursorRef.current;
     const rect = containerRef.current?.getBoundingClientRect();
     if (!el || !rect) return;
-    el.style.left = `${e.clientX - rect.left}px`;
-    el.style.top = `${e.clientY - rect.top}px`;
-    if (knifeLineRef.current) knifeLineRef.current.style.left = `${e.clientX - rect.left}px`;
-    toolCursorStateRef.current.inside = true;
-    toolCursorStateRef.current.target = e.target as Element;
+    const st = toolCursorStateRef.current;
+    st.inside = true;
+    st.target = e.target as Element;
+    st.x = e.clientX - rect.left;
+    st.y = e.clientY - rect.top;
     updateToolCursorSuppression();
+    el.style.transform = toolCursorTransform();
+    if (knifeLineRef.current) knifeLineRef.current.style.transform = knifeLineTransform();
     applyToolCursorVisibility();
   };
   // Arming/disarming the Knife changes the edge handles' cursor with no pointer
@@ -376,13 +388,11 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
     }
   }, [pencilClickedId]);
 
-  const requestRef = useRef<number | null>(null);
-
   // The chunk-rendering buffer pools and incremental-scroll state now live in
   // useChunkRenderer (called below); only the dirty flag + function pointers
-  // that the rAF loop drives stay here.
+  // that paintFrame drives stay here.
 
-  // Dirty flag: set whenever draw/drawYAxis deps change so the rAF loop only
+  // Dirty flag: set whenever draw/drawYAxis deps change so paintFrame only
   // calls the expensive spectrogram render when the background actually changed.
   const drawDirtyRef = useRef(true);
   // The annotations' layer assignment as of the last render, for the overlay's
@@ -428,8 +438,8 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
   // drawn, the same way frame boundaries drop out once frames are too tight to
   // tell apart. Memoised: the draw below runs every frame.
   const minSegmentSec = useMemo(() => minSegmentDuration(activeTimeline), [activeTimeline]);
-  // Lets the lifetime rAF loop (empty-dep effect) read live isPlaying for the
-  // frame-timing diagnostic without resubscribing.
+  // Lets the scroll diagnostic (empty-dep effect) read live isPlaying without
+  // resubscribing.
   const isPlayingRef = useRef(isPlaying);
   isPlayingRef.current = isPlaying;
 
@@ -443,7 +453,7 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
   // State (not a clientHeight read during render) so a height-only resize
   // re-renders the filter handles at the new frequency positions.
   const [containerHeight, setContainerHeight] = useState(0);
-  // Live mirror, read from the rAF loop (which publishes the viewport) and by
+  // Live mirror, read from paintFrame (which publishes the viewport) and by
   // the scroll diagnostics.
   const containerWidthRef = useRef(0);
   containerWidthRef.current = containerWidth;
@@ -454,7 +464,7 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
   // The container's CSS box, cached from the ResizeObserver. Every draw sizes
   // its own canvas bitmap from this at the CURRENT dpr (see utils/canvasDpr),
   // so a dpr change that leaves the box alone can't leave a bitmap behind.
-  // Cached rather than read live because the draws run inside a rAF loop, where
+  // Cached rather than read live because the draws run inside a frame callback, where
   // a layout read costs a forced reflow every frame.
   const containerSizeRef = useRef({ width: 0, height: 0 });
 
@@ -588,17 +598,15 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
   // for, so a large/lingering selection doesn't freeze auto-scroll indefinitely.
   const lastSuppressedSelectionRef = useRef<Selection | null>(null);
 
-  // Publish the time→pixel transform. Driven from the rAF loop below rather
+  // Publish the time→pixel transform. Driven from paintFrame below rather
   // than from an effect on the values, because scroll no longer passes through
-  // React: the loop reads the same live refs the draws do, so a consumer gets
+  // React: it reads the same live refs the draws do, so a consumer gets
   // the transform in the frame it applies to. The store dedupes, so publishing
-  // every frame costs one comparison while the view is still, and a consumer
-  // that mounts later (a panel toggled on) picks the current viewport up on the
-  // next frame.
+  // on a frame that moved nothing costs one comparison.
   const onViewportChangeRef = useRef(onViewportChange);
   onViewportChangeRef.current = onViewportChange;
 
-  // Zoom publishing (see the rAF loop). The zoom itself lands in the refs on
+  // Zoom publishing (see paintFrame). The zoom itself lands in the refs on
   // every wheel event — the canvas has to be right that frame — but telling the
   // parent, which owns `zoomSec`, is coalesced to once per frame during a
   // gesture that fires faster than that.
@@ -663,11 +671,11 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
   // Chunk-rendering pipeline (two-stage offscreen build + sub-pixel blit, plus
   // the build-progress veil reconciliation) lives in useChunkRenderer. It owns
   // the reusable buffer pools and incremental-scroll state; we keep storing its
-  // `draw` into drawRef and driving it from the rAF loop below.
+  // `draw` into drawRef and driving it from paintFrame below.
   const { draw } = useChunkRenderer({
     chunkCache,
     sampleRate,
-    onChunkArrived: () => { drawDirtyRef.current = true; },
+    onChunkArrived: () => markDirty(drawDirtyRef),
     scrollLeftRef,
     pixelsPerSecondRef,
     pixelsPerSecond,
@@ -681,7 +689,15 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
     setIsBuilding,
   });
 
-  // Overlay canvas: axis, playhead, ident, and selection region darkening.
+  // The playhead line, above the overlay canvas. A playback tick moves only this.
+  const playheadRef = useRef<HTMLDivElement>(null);
+  const placePlayhead = useCallback(() => movePlayheadLine(
+    playheadRef.current,
+    timeToX(currentTimeStore.get(), scrollLeftRef.current, pixelsPerSecondRef.current),
+    containerSizeRef.current.width,
+  ), [currentTimeStore]);
+
+  // Overlay canvas: axis, ident, and selection region darkening.
   // Rendered above annotation HTML divs (z-30).
   const drawOverlay = useCallback(() => {
     const canvas = overlayCanvasRef.current;
@@ -689,8 +705,8 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // Read playback time from the store at draw time — this runs every rAF frame,
-    // so the playhead is always the value the media clock produced this frame.
+    // Read playback time from the store at draw time, so the playhead is always
+    // the value the media clock produced this frame.
     const currentTime = currentTimeStore.get();
 
     // Size the bitmap and take the dpr in one step, from the container's cached
@@ -764,7 +780,7 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
     // distinct from the playhead/ruler so a cut reads as a splice, not a marker.
     paintSubsetJoins(ctx, subsetJoins, minSegmentSec, scrollLeft_live, pixelsPerSecond_live, width, height);
 
-    paintPlayhead(ctx, toX(currentTime), width, height);
+    placePlayhead();
 
     paintTimeRuler(ctx, {
       width, height, scrollLeft: scrollLeft_live, pixelsPerSecond: pixelsPerSecond_live,
@@ -782,7 +798,7 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
     ctx.restore();
   // activeTimeline is read through its ref at draw time, but it's a dep as well
   // so a timeline swap repaints the ruler (whose labels come from it).
-  }, [pixelsPerSecond, zoomSec, currentTimeStore, ident, selection, creatingSelection, creatingAnnotation, boundAnnotationId, annotations, sweepStart, duration, subsetJoins, minSegmentSec, activeTimeline, trackStartDate, timeDisplayUnit, dateTimeFormat, activeAnnotationTool, bandPassFilter, multiSpans, marquee, settings.minFreq, settings.maxFreq, settings.frequencyScale]);
+  }, [pixelsPerSecond, zoomSec, currentTimeStore, placePlayhead, ident, selection, creatingSelection, creatingAnnotation, boundAnnotationId, annotations, sweepStart, duration, subsetJoins, minSegmentSec, activeTimeline, trackStartDate, timeDisplayUnit, dateTimeFormat, activeAnnotationTool, bandPassFilter, multiSpans, marquee, settings.minFreq, settings.maxFreq, settings.frequencyScale]);
 
   // Band-pass filter darkening canvas: renders BELOW the annotation HTML divs
   // (unlike the overlay canvas above) so filter darkening never dims annotation
@@ -847,36 +863,40 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
   // useLayoutEffect so the flag is set before the useEffect below can read it.
   useLayoutEffect(() => {
     drawRef.current = draw;
-    drawDirtyRef.current = true;
-  }, [draw]);
+    markDirty(drawDirtyRef);
+  }, [draw, markDirty]);
 
   useLayoutEffect(() => {
     drawYAxisRef.current = drawYAxis;
-    yAxisDirtyRef.current = true;
-  }, [drawYAxis]);
+    markDirty(yAxisDirtyRef);
+  }, [drawYAxis, markDirty]);
 
   // The overlay (playhead/selection/ruler) must animate every frame during
   // playback, but playback time no longer flows through React state — so we can't
-  // rely on a per-render effect to reschedule the frame. Instead a single
-  // self-scheduling rAF loop runs for the component's lifetime and repaints each
-  // layer only when its dirty flag is set:
+  // rely on a per-render effect to reschedule the frame. Instead whatever dirties
+  // a layer asks for a frame (markDirty), and paintFrame repaints each layer whose
+  // flag is set:
   //   • drawDirty  — expensive spectrogram background (scroll/zoom/data/settings)
   //   • yAxisDirty — the frequency gutter (frequency settings, resize)
-  //   • overlayDirty — cheap overlay (playhead moved, selection/filter changed)
-  // When idle both flags stay clear and the loop costs two boolean checks/frame.
+  //   • overlayDirty — cheap overlay (scroll, selection/filter changed)
+  //   • playheadDirty — the playhead line alone (a playback tick)
+  // When idle nothing asks, so no frame runs at all.
   const drawOverlayRef = useRef(drawOverlay);
   const overlayDirtyRef = useRef(true);
   useLayoutEffect(() => {
     drawOverlayRef.current = drawOverlay;
-    overlayDirtyRef.current = true;
-  }, [drawOverlay]);
+    markDirty(overlayDirtyRef);
+  }, [drawOverlay, markDirty]);
 
-  // Each media-clock tick marks the overlay dirty so the loop repaints the
-  // playhead on the next frame — same cadence as the old per-tick state render,
-  // but without re-rendering the React tree.
+  // Each media-clock tick moves the playhead line on the next frame. The overlay
+  // itself is repainted per tick only during a keyboard sweep, whose span ends at
+  // the playhead; otherwise nothing on it depends on the time.
+  const playheadDirtyRef = useRef(true);
+  const sweepStartRef = useRef(sweepStart);
+  sweepStartRef.current = sweepStart;
   useEffect(
-    () => currentTimeStore.subscribe(() => { overlayDirtyRef.current = true; }),
-    [currentTimeStore],
+    () => currentTimeStore.subscribe(() => markDirty(sweepStartRef.current !== null ? overlayDirtyRef : playheadDirtyRef)),
+    [currentTimeStore, markDirty],
   );
 
   // Filter darkening canvas only changes when the band-pass filter itself
@@ -886,8 +906,8 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
   const filterOverlayDirtyRef = useRef(true);
   useLayoutEffect(() => {
     drawFilterOverlayRef.current = drawFilterOverlay;
-    filterOverlayDirtyRef.current = true;
-  }, [drawFilterOverlay]);
+    markDirty(filterOverlayDirtyRef);
+  }, [drawFilterOverlay, markDirty]);
 
   // NOTE: there is deliberately no "mark the background dirty on every media
   // clock tick while playing" subscription here. There used to be, from before
@@ -901,55 +921,66 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
   // 71% of every pixel painted. The playhead lives on the overlay canvas and
   // still ticks at 50Hz; only the background stopped repainting for nothing.
 
-  useEffect(() => {
-    const tick = () => {
-      if (drawDirtyRef.current) {
-        drawRef.current();
-        drawDirtyRef.current = false;
-      }
-      if (yAxisDirtyRef.current) {
-        drawYAxisRef.current();
-        yAxisDirtyRef.current = false;
-      }
-      if (overlayDirtyRef.current) {
-        drawOverlayRef.current();
-        overlayDirtyRef.current = false;
-      }
-      if (filterOverlayDirtyRef.current) {
-        drawFilterOverlayRef.current();
-        filterOverlayDirtyRef.current = false;
-      }
-      // Annotation boxes and selection handles are HTML, not canvas, but they
-      // move on this same clock: one transform per layer, in the same frame as
-      // the draws above, so they can't lag the spectrogram they annotate. Cheap
-      // and self-gating — each layer returns immediately when scroll is unchanged.
-      scrollSyncRef.current.run(scrollLeftRef.current);
-      // One zoom publish per frame at most, after this frame's draws and layer
-      // syncs have already used the live refs — see applyWheel. A gesture that
-      // outruns the frame rate collapses to a single parent render per frame.
-      if (pendingZoomPublishRef.current) {
-        pendingZoomPublishRef.current = false;
-        publishZoom(zoomSecRef.current);
-      }
-      // Compared here rather than leaning on the store's own dedupe, so a still
-      // view doesn't allocate a viewport object every frame just to have it
-      // discarded.
-      const pub = publishedViewportRef.current;
-      if (scrollLeftRef.current !== pub.scrollLeft ||
-          pixelsPerSecondRef.current !== pub.pixelsPerSecond ||
-          containerWidthRef.current !== pub.containerWidth) {
-        pub.scrollLeft = scrollLeftRef.current;
-        pub.pixelsPerSecond = pixelsPerSecondRef.current;
-        pub.containerWidth = containerWidthRef.current;
-        onViewportChangeRef.current?.({ ...pub });
-      }
-      requestRef.current = requestAnimationFrame(tick);
-    };
-    requestRef.current = requestAnimationFrame(tick);
-    return () => {
-      if (requestRef.current) cancelAnimationFrame(requestRef.current);
-    };
-  }, []);
+  // The zoom the background was last painted at (see the layout effect below).
+  const drawnPpsRef = useRef(0);
+  function drawBackground() {
+    drawRef.current();
+    drawnPpsRef.current = pixelsPerSecondRef.current;
+  }
+
+  function paintFrame() {
+    if (drawDirtyRef.current) {
+      drawBackground();
+      drawDirtyRef.current = false;
+    }
+    if (yAxisDirtyRef.current) {
+      drawYAxisRef.current();
+      yAxisDirtyRef.current = false;
+    }
+    if (overlayDirtyRef.current) {
+      drawOverlayRef.current(); // places the playhead too
+      overlayDirtyRef.current = false;
+    } else if (playheadDirtyRef.current) {
+      placePlayhead();
+    }
+    playheadDirtyRef.current = false;
+    if (filterOverlayDirtyRef.current) {
+      drawFilterOverlayRef.current();
+      filterOverlayDirtyRef.current = false;
+    }
+    // Annotation boxes and selection handles are HTML, not canvas, but they
+    // move on this same clock: one transform per layer, in the same frame as
+    // the draws above, so they can't lag the spectrogram they annotate. Cheap
+    // and self-gating — each layer returns immediately when scroll is unchanged.
+    scrollSyncRef.current.run(scrollLeftRef.current);
+    // One zoom publish per frame at most, after this frame's draws and layer
+    // syncs have already used the live refs — see applyWheel. A gesture that
+    // outruns the frame rate collapses to a single parent render per frame.
+    if (pendingZoomPublishRef.current) {
+      pendingZoomPublishRef.current = false;
+      publishZoom(zoomSecRef.current);
+    }
+    // Compared here rather than leaning on the store's own dedupe, so a still
+    // view doesn't allocate a viewport object every frame just to have it
+    // discarded.
+    const pub = publishedViewportRef.current;
+    if (scrollLeftRef.current !== pub.scrollLeft ||
+        pixelsPerSecondRef.current !== pub.pixelsPerSecond ||
+        containerWidthRef.current !== pub.containerWidth) {
+      pub.scrollLeft = scrollLeftRef.current;
+      pub.pixelsPerSecond = pixelsPerSecondRef.current;
+      pub.containerWidth = containerWidthRef.current;
+      onViewportChangeRef.current?.({ ...pub });
+    }
+  }
+
+  // A width or zoom change arriving as a render moves the published viewport. The
+  // background needs repainting only when the change came from outside: our own
+  // zoom steps were painted from the live refs before the parent heard of them.
+  useLayoutEffect(() => {
+    if (pixelsPerSecondRef.current !== drawnPpsRef.current) markDirty(drawDirtyRef);
+    requestFrame();
+  }, [containerWidth, pixelsPerSecond, markDirty, requestFrame]);
 
   // Diagnostic heartbeat (see DIAG_SCROLL). Reports only when the view actually
   // moved since the last tick, so a still view stays silent and any movement
@@ -1025,10 +1056,10 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
         setContainerWidth(newWidth);
         setContainerHeight(newHeight);
         // Publish the new box; each draw sizes its own bitmap from it. Repaint
-        // every layer immediately rather than waiting a frame for the rAF loop's
-        // dirty flags — a resized bitmap comes back cleared.
+        // every layer immediately rather than waiting a frame for the dirty
+        // flags — a resized bitmap comes back cleared.
         containerSizeRef.current = { width: newWidth, height: newHeight };
-        drawRef.current();
+        drawBackground();
         drawOverlayRef.current();
         drawFilterOverlayRef.current();
         drawYAxisRef.current();
@@ -1052,7 +1083,7 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
   // fires for it. Repaint explicitly: the draws re-size their bitmaps to the new
   // ratio, which is what keeps the fixed-px axis labels at their intended size.
   useEffect(() => onDprChange(() => {
-    drawRef.current();
+    drawBackground();
     drawOverlayRef.current();
     drawFilterOverlayRef.current();
     drawYAxisRef.current();
@@ -1175,7 +1206,7 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
           without a filter set (the usual state) every frame was blending a
           wholly transparent one. `creatingFilter` and `bandPassFilter` are both
           deps of drawFilterOverlay, so the commit that mounts it also marks it
-          dirty and the rAF loop fills it on the next frame. */}
+          dirty and paintFrame fills it on the next frame. */}
       {(creatingFilter || bandPassFilter) && (
         <canvas
           ref={filterOverlayCanvasRef}
@@ -1266,7 +1297,7 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
          />
       </div>
 
-      {/* Layer 3: overlay canvas — playhead, time ruler, ident, selection darkening.
+      {/* Layer 3: overlay canvas — time ruler, ident, selection darkening.
           z-30 keeps it above annotation HTML divs (z-10/20) and below nav buttons (z-50). */}
       <canvas
         ref={overlayCanvasRef}
@@ -1274,8 +1305,11 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
         style={{ zIndex: 30 }}
       />
 
+      {/* Playhead — over the overlay canvas, whose shading must not dim it. */}
+      <div ref={playheadRef} style={PLAYHEAD_STYLE} />
+
       {/* Knife guide — z-40, a thin dotted line spanning the full height at
-          the pointer's x. Its left/display are written by moveToolCursor /
+          the pointer's x. Its transform/display are written by moveToolCursor /
           applyToolCursorVisibility, like the ToolCursor below. */}
       {knifeArmed && (
         <div
@@ -1287,7 +1321,8 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
             width: 0,
             borderLeft: '1px dotted rgba(255,255,255,0.85)',
             filter: 'drop-shadow(0 0 1px rgba(0,0,0,0.9))',
-            left: toolCursorRef.current?.style.left,
+            left: 0,
+            transform: knifeLineTransform(),
           }}
         />
       )}
@@ -1305,7 +1340,7 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
           <div
             className="absolute pointer-events-none"
             ref={toolCursorRef}
-            style={{ display: 'none', zIndex: 40, transform: 'translate(-50%, -50%)' }}
+            style={{ display: 'none', zIndex: 40, left: 0, top: 0 }}
           >
             <div
               style={{

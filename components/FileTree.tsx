@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react';
+import { memoWithHandlers } from '../utils/memoWithHandlers';
 import { ChevronLeft, ChevronsLeft, Music, FolderOpen, PanelLeft, EyeOff } from 'lucide-react';
 import type { FileFilter } from '../utils/fileFilter';
 import { totalCounts } from '../utils/fileTreeCounts';
@@ -673,4 +674,4 @@ function FileTree({
   );
 }
 
-export default React.memo(FileTree);
+export default memoWithHandlers(FileTree);

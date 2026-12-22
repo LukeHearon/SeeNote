@@ -42,8 +42,9 @@
 import { createFile, DataStream, Endianness, type ISOFile, type Sample, type Track, type MP4BoxBuffer } from 'mp4box';
 import { DEFAULT_VIEWPORT, computeContentRect, drawLetterboxed, regionPx, type Viewport } from './videoZoom';
 import { getExt } from '../constants';
+import { isWindows } from './platform';
 import {
-  codecFamily, isNonReferenceSample, keyframeAlignedEnd, keyframeAtOrBefore, mergeSegments, planReadBatches, scanTopLevelBoxes,
+  codecFamily, decoderAcceleration, isNonReferenceSample, keyframeAlignedEnd, keyframeAtOrBefore, mergeSegments, planReadBatches, scanTopLevelBoxes,
   type ByteSource, type CodecFamily,
 } from './mp4Boxes';
 
@@ -150,11 +151,14 @@ export class VideoFrameSource {
   private viewport: Viewport = DEFAULT_VIEWPORT;
   /** What the last drawAt put on screen, so an unchanged frame isn't redrawn
    *  every animation frame while paused. */
-  private lastDrawn: { frame: VideoFrame; w: number; h: number; viewport: Viewport } | null = null;
+  private lastDrawn: { canvas: unknown; frame: VideoFrame; w: number; h: number; viewport: Viewport } | null = null;
+  /** Likewise for drawThumbnail. */
+  private lastThumb: { canvas: unknown; frame: VideoFrame; w: number; h: number } | null = null;
   /** When non-null, drawAt renders the frame nearest this time instead of the
    *  live playhead — used during paused seeks so intermediate GOP frames don't
    *  flash on the canvas before the target frame is decoded. */
   private frozenDisplaySec: number | null = null;
+  private changeListeners = new Set<() => void>();
   private opts: VideoFrameSourceOptions;
 
   constructor(opts: VideoFrameSourceOptions = {}) {
@@ -162,6 +166,18 @@ export class VideoFrameSource {
   }
 
   // ── Public API ──────────────────────────────────────────────────────────────
+
+  /** Called whenever drawAt might now draw something else for the same time: a
+   *  frame decoded or evicted, the zoom, a display freeze. Lets the canvas
+   *  repaint when there is a reason to, not every frame. Returns the unsubscribe. */
+  onChange(listener: () => void): () => void {
+    this.changeListeners.add(listener);
+    return () => { this.changeListeners.delete(listener); };
+  }
+
+  private changed(): void {
+    this.changeListeners.forEach(l => l());
+  }
 
   /** Keep the selection's frames resident across eviction churn so replays hit
    *  the cache. Under a subset a selection can cross several kept spans, so it
@@ -198,10 +214,12 @@ export class VideoFrameSource {
    *  but the canvas renders the frozen frame until clearDisplayFreeze() fires. */
   freezeDisplayAt(timeSec: number): void {
     this.frozenDisplaySec = timeSec;
+    this.changed();
   }
 
   clearDisplayFreeze(): void {
     this.frozenDisplaySec = null;
+    this.changed();
   }
 
   async open(src: ByteSource): Promise<{ width: number; height: number; durationSec: number }> {
@@ -276,6 +294,7 @@ export class VideoFrameSource {
             codedWidth: this.width,
             codedHeight: this.height,
             optimizeForLatency: false,
+            hardwareAcceleration: decoderAcceleration(this.family, isWindows),
           };
           this.decoder.configure(this.decoderConfig);
 
@@ -413,9 +432,9 @@ export class VideoFrameSource {
 
     const canvas = ctx.canvas;
     const last = this.lastDrawn;
-    if (last && last.frame === frame && last.w === canvas.width && last.h === canvas.height
+    if (last && last.canvas === canvas && last.frame === frame && last.w === canvas.width && last.h === canvas.height
       && last.viewport === this.viewport) return;
-    this.lastDrawn = { frame, w: canvas.width, h: canvas.height, viewport: this.viewport };
+    this.lastDrawn = { canvas, frame, w: canvas.width, h: canvas.height, viewport: this.viewport };
     const frameW = frame.displayWidth || this.width;
     const frameH = frame.displayHeight || this.height;
     // The whole frame letterboxes into this display rect; the zoomed
@@ -442,9 +461,10 @@ export class VideoFrameSource {
     ctx.restore();
   }
 
-  /** Update the zoom/pan viewport. Cheap — applied on the next rAF draw. */
+  /** Update the zoom/pan viewport. Cheap — applied on the next draw. */
   setViewport(vp: Viewport): void {
     this.viewport = vp;
+    this.changed();
   }
 
   /** Draw the *whole* current frame (ignoring the viewport) fitted into a
@@ -452,6 +472,9 @@ export class VideoFrameSource {
   drawThumbnail(ctx: CanvasRenderingContext2D, w: number, h: number): void {
     const frame = this.currentFrame();
     if (!frame) return;
+    const last = this.lastThumb;
+    if (last && last.canvas === ctx.canvas && last.frame === frame && last.w === w && last.h === h) return;
+    this.lastThumb = { canvas: ctx.canvas, frame, w, h };
     const frameW = frame.displayWidth || this.width;
     const frameH = frame.displayHeight || this.height;
     drawLetterboxed(ctx, frame, w, h, frameW, frameH);
@@ -682,6 +705,7 @@ export class VideoFrameSource {
       else hi = mid;
     }
     this.frameCache.splice(lo, 0, frame);
+    this.changed();
     this.approxCacheBytes += this.bytesPerFrame;
 
     if (this.approxCacheBytes > this.memoryBudget) {
@@ -743,6 +767,7 @@ export class VideoFrameSource {
     }
     this.frameCache = kept;
     this.approxCacheBytes = kept.length * this.bytesPerFrame;
+    this.changed();
   }
 
   private inPinned(tsMicros: number): boolean {
@@ -786,6 +811,7 @@ export class VideoFrameSource {
       }
     }
     this.frameCache = kept;
+    this.changed();
   }
 }
 

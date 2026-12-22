@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState, RefObject } from 'react';
 import { FolderOpen } from 'lucide-react';
 import { useScrollSync } from '../hooks/useScrollSync';
+import { firstIndexWhere } from '../utils/binarySearch';
 import { fileTree as copy } from '../copy/ui';
 
 // One row pinned to the top of the scroll view naming the folders the topmost
@@ -32,7 +33,7 @@ export function breadcrumbInset(scroller: HTMLElement, scrollTop: number): numbe
 
 /**
  * The pinned breadcrumb. Names the context of whichever row sits at the top
- * edge — one hit-test per frame, rather than a rect read per folder. Each row
+ * edge — found by position, not by a rect read per folder. Each row
  * reports its context itself (`data-crumb`), so the crumb deepens a level each
  * time a folder header scrolls under it. Owns its state so the panel doesn't
  * re-render per scroll tick.
@@ -58,13 +59,11 @@ export default function PinnedBreadcrumb({
     let path: string | null = null;
     const rect = el.getBoundingClientRect();
     if (el.scrollTop > 0 && fitsBreadcrumb(rect.height, rowH)) {
-      // The whole stack at that point, so the breadcrumb's own clickable
-      // folder names can't shadow the row beneath them.
-      for (const node of document.elementsFromPoint(rect.left + 12, rect.top + 1)) {
-        if (!el.contains(node)) continue;
-        const hit = node.closest('[data-crumb]') as HTMLElement | null;
-        if (hit) { path = hit.dataset.crumb ?? null; break; }
-      }
+      // The rows are the scroller's children, in order down the page, so the one
+      // under the top edge is a binary search: a dozen rect reads in a tree of
+      // thousands. A hit test there walks every row, a few ms per scrolled frame.
+      const top = firstIndexWhere(el.children.length, i => el.children[i].getBoundingClientRect().bottom > rect.top + 1);
+      path = (el.children[top] as HTMLElement | undefined)?.dataset.crumb ?? null;
     }
     setCrumbPath(prev => (prev === path ? prev : path));
   }, []);
@@ -80,8 +79,7 @@ export default function PinnedBreadcrumb({
 
   if (crumbs.length === 0) return null;
   return (
-    // Only the folder names take the pointer; everything else passes through,
-    // and the hit-test above reads past them.
+    // Only the folder names take the pointer; everything else passes through.
     <div
       className="absolute left-0 right-2 top-0 z-30 flex items-center gap-1 px-2 bg-slate-900 border-b border-slate-700 pointer-events-none overflow-hidden"
       style={{ height: `${rowHeight}px`, boxShadow: '0 3px 5px -2px rgba(0,0,0,0.6)' }}

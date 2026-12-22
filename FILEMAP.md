@@ -104,6 +104,7 @@ Quick reference for agents. One phrase per file.
 - `utils/BandPassFilterGraph.ts` — persistent Butterworth band-pass filter graph plus async group-delay measurement
 - `utils/PhaseVocoder.ts` — phase vocoder for time-stretching (slow-down playback)
 - `utils/rafTicker.ts` — shared requestAnimationFrame scheduler; owns the rAF handle for the playback engines' tick loops
+- `utils/playheadLine.ts` — the playhead as a transform-moved element (spectrogram and buzzdetect panel), so a playback tick repaints no canvas
 - `utils/scrollSyncHub.ts` — per-frame scroll broadcast that keeps the HTML overlay layers on the same clock as the canvas draws
 - `utils/selectionExtend.ts` — the anchor/edge gesture math behind Shift+arrow selections
 - `utils/arrowScrub.ts` — arrow-key movement math: the coarse 10%-of-window step and the held-key acceleration ramp
@@ -180,11 +181,15 @@ Quick reference for agents. One phrase per file.
 - `hooks/useEscapeKey.ts` — Escape stack for modals and menus (innermost closes first)
 - `hooks/useSpectrogramZoomPan.ts` / `useAnnotationJumps.ts` — Spectrogram's wheel zoom/pan and prev/next-annotation jumps
 - `hooks/useScrollSync.ts` — re-runs a sync callback on scroll/resize (once per frame) for widgets that mirror a scroller (FileTree's scrollbar and breadcrumb)
+- `hooks/useDirtyFrame.ts` — on-demand canvas painting: mark a dirty flag, get one animation frame. Use it instead of an endless rAF loop
 - `hooks/useFlushableDebounce.ts` — debounced callback that can be flushed on demand (exit, track switch)
 - `hooks/useAppSettings.ts` — shared in-memory store for `app_settings.json` (load once, serialized whole-file writes)
 - `hooks/useTrackWallClock.ts` — a track's filename start time, the time unit in force, and the datetime style; used by both windows
 - `hooks/useRecentFiles.ts` — single-file history (`files.json`), including each file's remembered buzzdetect CSV
 - `hooks/useDraftField.ts` / `useProjectForm.ts` — draft-then-commit input state; project create/settings form state
+
+## Profiling
+- `perf/` — `npm run perf` drives the real app through scripted scenarios and reports CPU, memory, renders and canvas work; see `perf/README.md`
 
 ## Shared types & constants
 - `types.ts` — all shared TypeScript types (Project, Annotation, AnnotationTool, etc.)
@@ -196,6 +201,9 @@ Quick reference for agents. One phrase per file.
 - `utils/fileTreeBuild.ts` — builds FileTree's folder tree from flat path lists
 - `utils/windowRegistry.ts` — the windows the UI is drawn into (main + popouts); `addWindowListener` attaches a global listener to all of them. Use it, not `window.addEventListener`, for anything that must hear a popped-out panel (hotkeys, drags, click-outside)
 - `utils/dragSession.ts` — window-level mousemove/mouseup drag session with cancel
+- `utils/frameRequest.ts` — coalesces many calls into one animation frame
+- `utils/memoWithHandlers.ts` — `React.memo` that ignores new identities of `on*`/`set*` function props; use it for panels whose parent passes inline callbacks
+- `utils/binarySearch.ts` — first index satisfying a monotonic predicate
 - `utils/dirDialogs.ts` — directory picker that opens near an existing path
 - `utils/videoUrl.ts` — the URL a `<video>` element plays a file from (asset:// on macOS/Windows, local HTTP loopback on Linux)
 - `utils/spectrogramPixels.ts` — spectrogram colormap LUT and chunk drawing

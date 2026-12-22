@@ -177,6 +177,17 @@ export function codecFamily(codec: string): CodecFamily {
 }
 
 /**
+ * Which decoder WebCodecs should use. Windows' GPU decoder hands out frames from
+ * a small fixed pool (about nine) and stalls until some are closed, and
+ * VideoFrameSource holds seconds of them, so there it waits forever: play never
+ * gets past the spinner. Chromium decodes everything but HEVC in software, where
+ * frames are ordinary memory. HEVC has only the GPU decoder, so it is left alone.
+ */
+export function decoderAcceleration(family: CodecFamily, windows: boolean): HardwareAcceleration {
+  return windows && family !== 'hevc' ? 'prefer-software' : 'no-preference';
+}
+
+/**
  * Whether no later frame can reference this sample — so a decode that only
  * needs it as a stepping stone toward a later frame (keyframe → seek target)
  * can skip it outright. On B-frame streams that is often half the frames.

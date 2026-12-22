@@ -32,7 +32,8 @@ export function HighlightOverlay({ target }: { target: string | null }) {
         setRect(null);
       } else {
         const r = el.getBoundingClientRect();
-        setRect({ top: r.top, left: r.left, width: r.width, height: r.height });
+        setRect(prev => (prev && prev.top === r.top && prev.left === r.left && prev.width === r.width && prev.height === r.height
+          ? prev : { top: r.top, left: r.left, width: r.width, height: r.height }));
       }
       rafRef.current = requestAnimationFrame(measure);
     };

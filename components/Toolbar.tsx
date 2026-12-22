@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { memoWithHandlers } from '../utils/memoWithHandlers';
 import { Selection, BandPassFilter, VideoMode } from '../types';
 import { SpectrogramHandle } from './Spectrogram';
 import { clamp, SPEED_MIN, SPEED_MAX, TimeDisplayUnit } from '../utils/helpers';
@@ -352,4 +353,4 @@ function Toolbar({
 
 // Memoized so playback ticks (which flow through the currentTime store, not
 // props) don't re-render the whole toolbar — only the small time readout updates.
-export default React.memo(Toolbar);
+export default memoWithHandlers(Toolbar);
