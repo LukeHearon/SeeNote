@@ -15,7 +15,7 @@ import {
   segmentJoins,
 } from '../utils/subsetTimeline';
 import { MultiTierSpectrogramCache } from '../MultiTierSpectrogramCache';
-import { Y_AXIS_WIDTH, DEFAULT_DATE_TIME_FORMAT } from '../constants';
+import { Y_AXIS_WIDTH, DEFAULT_DATE_TIME_FORMAT, ZOOM_SETTLE_MS } from '../constants';
 import type { CurrentTimeStore } from '../utils/currentTimeStore';
 import SelectionHandles from './spectrogram/SelectionHandles';
 import AnnotationResizeLine from './spectrogram/AnnotationResizeLine';
@@ -629,6 +629,19 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
   }, []);
   const pendingZoomPublishRef = useRef(false);
   const lastZoomEventRef = useRef(0);
+  // A continuous zoom draws as a stretch of the last picture, then once at full
+  // detail when no zoom event has come for a moment.
+  const zoomPreviewRef = useRef(false);
+  const zoomSettleTimerRef = useRef<number | undefined>(undefined);
+  const previewZoom = useCallback(() => {
+    zoomPreviewRef.current = true;
+    window.clearTimeout(zoomSettleTimerRef.current);
+    zoomSettleTimerRef.current = window.setTimeout(() => {
+      zoomPreviewRef.current = false;
+      markDirty(drawDirtyRef);
+    }, ZOOM_SETTLE_MS);
+  }, [markDirty]);
+  useEffect(() => () => window.clearTimeout(zoomSettleTimerRef.current), []);
   const publishedViewportRef = useRef({ scrollLeft: -1, pixelsPerSecond: -1, containerWidth: -1 });
 
   // Sync scroll with playback — center the playhead once it reaches the center of the
@@ -687,6 +700,7 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
     scrollLeftRef,
     pixelsPerSecondRef,
     pixelsPerSecond,
+    zoomPreviewRef,
     duration,
     timeline: activeTimeline,
     settings,
@@ -1106,7 +1120,7 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
 
   const { scrollToTime, revealTime, recenterPlayhead, applyWheel, zoomToRange, zoomIn, zoomOut } = useSpectrogramZoomPan({
     containerRef, containerWidth, duration, zoomSec, zoomSecRef, scrollLeftRef, pixelsPerSecondRef,
-    lastZoomEventRef, pendingZoomPublishRef, lastManualScrollRef, publishZoom, setScroll,
+    lastZoomEventRef, pendingZoomPublishRef, lastManualScrollRef, publishZoom, previewZoom, setScroll,
     playheadLocked, isPlaying, currentTimeStore,
   });
 

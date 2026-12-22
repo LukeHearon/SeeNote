@@ -187,6 +187,7 @@ Quick reference for agents. One phrase per file.
 - `hooks/usePopouts.ts` — which panels are popped out (in memory only)
 - `hooks/useEscapeKey.ts` — Escape stack for modals and menus (innermost closes first)
 - `hooks/useSpectrogramZoomPan.ts` / `useAnnotationJumps.ts` — Spectrogram's wheel zoom/pan and prev/next-annotation jumps
+- `components/VirtualRows.tsx` — FileTree's row list, keeping only rows near the view in the page; `utils/fileTreeRows.ts` has the row heights and works out where each row sits
 - `hooks/useScrollSync.ts` — re-runs a sync callback on scroll/resize (once per frame) for widgets that mirror a scroller (FileTree's scrollbar and breadcrumb)
 - `hooks/useDirtyFrame.ts` — on-demand canvas painting: mark a dirty flag, get one animation frame. Use it instead of an endless rAF loop
 - `hooks/useFlushableDebounce.ts` — debounced callback that can be flushed on demand (exit, track switch)

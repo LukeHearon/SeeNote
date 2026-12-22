@@ -2,6 +2,7 @@ import React from 'react';
 import { ChevronRight, ChevronDown, ArrowRight, Music, Film, FolderOpen } from 'lucide-react';
 import { ColumnLayout } from '../utils/fileTreeColumns';
 import type { TreeNode } from '../utils/fileTreeBuild';
+import { fileIndent, FLAT_INDENT, folderIndent, ROW_HEIGHTS } from '../utils/fileTreeRows';
 import { parseFilenameTime } from '../utils/filenameTime';
 import { previewDateTimeFormat, DateTimeFormat } from '../utils/datetimeDisplay';
 import { isSupportedMediaFile, SUPPORTED_AUDIO_EXTS, getExt } from '../constants';
@@ -78,18 +79,11 @@ const ResultCells: React.FC<{
 
 type MenuHandler = (e: React.MouseEvent, path: string, isDir: boolean) => void;
 
-// Rough px width of a name, tagged on the name span so the panel can find the
-// few rows that could be widest and measure only those.
-const CHAR_PX = 6.5;
-const nameReach = (indentPx: number, name: string) => Math.round(indentPx + name.length * CHAR_PX);
-
 export const FolderRow = React.memo(function FolderRow({
-  node, depth, parentPath, expanded, isClosedAncestor, columns, onToggle, onEnter, onContextMenu,
+  node, depth, expanded, isClosedAncestor, columns, onToggle, onEnter, onContextMenu,
 }: {
   node: TreeNode;
   depth: number;
-  /** Folder this row sits in — reported to the pinned breadcrumb. */
-  parentPath: string;
   expanded: boolean;
   isClosedAncestor: boolean;
   columns: ColumnLayout;
@@ -97,7 +91,7 @@ export const FolderRow = React.memo(function FolderRow({
   onEnter: (path: string) => void;
   onContextMenu: MenuHandler;
 }) {
-  const indent = depth * 12 + 8;
+  const indent = folderIndent(depth);
   return (
     <div
       className={`relative group flex items-center w-full transition-colors ${
@@ -106,12 +100,7 @@ export const FolderRow = React.memo(function FolderRow({
           : 'hover:bg-slate-800 text-slate-400 hover:text-slate-200'
       }`}
       onContextMenu={(e) => { e.preventDefault(); onContextMenu(e, node.path, true); }}
-      data-folder-path={node.path}
-      // The breadcrumb covers this row when it reaches the top edge, so an
-      // expanded folder stands in for itself there — that's what makes the
-      // crumb grow a level as you scroll into a folder rather than all at
-      // once when its files arrive. A collapsed folder isn't context.
-      data-crumb={expanded ? node.path : parentPath}
+      style={{ height: ROW_HEIGHTS.dir }}
     >
       <button
         onClick={() => onToggle(node)}
@@ -123,7 +112,7 @@ export const FolderRow = React.memo(function FolderRow({
           : <ChevronRight size={12} className="flex-none opacity-60" />
         }
         <FolderOpen size={13} className={`flex-none ${isClosedAncestor ? 'text-[#e65161]/70' : 'text-slate-500 group-hover:text-slate-300'}`} />
-        <span className="text-xs truncate"><span data-name-text={nameReach(indent + 30, node.name)}>{node.name}</span></span>
+        <span className="text-xs truncate">{node.name}</span>
       </button>
       <ResultCells columns={columns} annotation={node.annotatedCount} buzzdetect={node.buzzdetectCount} total={node.fileCount} />
       <button
@@ -145,15 +134,13 @@ export const FolderRow = React.memo(function FolderRow({
  * `flat` rows (shuffle mode) show the path relative to the root, and fade.
  */
 export const FileRow = React.memo(function FileRow({
-  variant, path, label, depth = 0, parentPath, isActive, hasAnnotation, hasBuzzdetect, columns, opacity, filenameTimeInfo, onSelect, onContextMenu,
+  variant, path, label, depth = 0, isActive, hasAnnotation, hasBuzzdetect, columns, opacity, filenameTimeInfo, onSelect, onContextMenu,
 }: {
   variant: 'tree' | 'flat';
   path: string;
   /** What the row shows: the name (tree) or the extension-less relative path (flat). */
   label: string;
   depth?: number;
-  /** Tree only: folder this row sits in, for the pinned breadcrumb. */
-  parentPath?: string;
   isActive: boolean;
   hasAnnotation: boolean;
   hasBuzzdetect: boolean;
@@ -167,9 +154,9 @@ export const FileRow = React.memo(function FileRow({
   const name = basename(path);
   const isAudio = SUPPORTED_AUDIO_EXTS.has(getExt(name));
   const icon = (cls: string) => isAudio ? <Music size={12} className={cls} /> : <Film size={12} className={cls} />;
-  const indent = flat ? 12 : depth * 12 + 22;
+  const indent = flat ? FLAT_INDENT : fileIndent(depth);
   const spacing = flat ? 'px-3 py-1.5' : 'py-1';
-  const style: React.CSSProperties = flat ? { opacity } : { paddingLeft: `${indent}px` };
+  const style: React.CSSProperties = flat ? { opacity } : { paddingLeft: `${indent}px`, height: ROW_HEIGHTS.file };
 
   if (!isSupportedMediaFile(path)) {
     return (
@@ -178,7 +165,6 @@ export const FileRow = React.memo(function FileRow({
         className={`flex items-center gap-2 w-full ${spacing} text-left text-slate-600 cursor-not-allowed`}
         style={flat ? style : { ...style, paddingRight: '8px' }}
         data-tooltip={copy.unsupportedFileTooltip(flat ? path : name)}
-        data-crumb={flat ? undefined : parentPath}
       >
         {icon('flex-none opacity-40')}
         <span className="text-xs truncate flex-1 italic">{label}</span>
@@ -199,10 +185,9 @@ export const FileRow = React.memo(function FileRow({
       style={flat ? { ...style, paddingRight: columns.annotation ? 0 : undefined } : { ...style, paddingRight: columns.annotation ? 0 : '8px' }}
       data-tooltip={tooltipWithDate(flat ? path : name, name, filenameTimeInfo)}
       data-active-file={isActive ? '' : undefined}
-      data-crumb={flat ? undefined : parentPath}
     >
       {icon('flex-none opacity-70')}
-      <span className="text-xs truncate flex-1"><span data-name-text={nameReach(indent + 20, label)}>{label}</span></span>
+      <span className="text-xs truncate flex-1">{label}</span>
       <ResultCells columns={columns} annotation={hasAnnotation} buzzdetect={hasBuzzdetect} />
     </button>
   );
@@ -221,9 +206,8 @@ export const NonMediaToggle = React.memo(function NonMediaToggle({
   return (
     <button
       className="flex items-center gap-1 w-full text-left text-slate-600 hover:text-slate-500 py-0.5"
-      style={{ paddingLeft: `${(depth + 1) * 12 + 8}px`, paddingRight: '8px' }}
+      style={{ paddingLeft: `${(depth + 1) * 12 + 8}px`, paddingRight: '8px', height: ROW_HEIGHTS.nonMediaToggle }}
       onClick={() => onToggle(path)}
-      data-crumb={depth < 0 ? undefined : path}
     >
       <span className="text-[9px] uppercase tracking-wider opacity-50 select-none">
         {expanded ? '▾' : '▸'} {copy.unsupportedCount(count)}
@@ -233,19 +217,17 @@ export const NonMediaToggle = React.memo(function NonMediaToggle({
 });
 
 export const NonMediaItem = React.memo(function NonMediaItem({
-  filePath, depth, crumb,
+  filePath, depth,
 }: {
   filePath: string;
   depth: number;
-  crumb: string;
 }) {
   const fname = basename(filePath);
   return (
     <div
       className="flex items-center w-full py-px text-slate-600 opacity-40 select-none"
-      style={{ paddingLeft: `${(depth + 1) * 12 + 22}px`, paddingRight: '8px' }}
+      style={{ paddingLeft: `${(depth + 1) * 12 + 22}px`, paddingRight: '8px', height: ROW_HEIGHTS.nonMediaItem }}
       data-tooltip={fname}
-      data-crumb={crumb}
     >
       <span className="text-[10px] truncate flex-1 italic">{fname}</span>
     </div>

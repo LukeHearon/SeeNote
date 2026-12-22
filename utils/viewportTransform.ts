@@ -149,6 +149,52 @@ export const resolveRenderCps = (
 ): number => pixelsPerSecond * devicePixelRatio;
 
 // ---------------------------------------------------------------------------
+// Zoom preview.
+//
+// Rebuilding the buffer at every step of a pinch costs most of a frame. While
+// one is in progress the last buffer is stretched into place instead, and only
+// replaced when it no longer reaches the edges of the view or is stretched too
+// far. Its replacement is a rough one, wider than the view so that zooming out
+// has room to go, and a full-detail buffer follows once the zoom settles.
+
+/** A run of spectrogram columns: absolute indices on a grid of `cps` columns/second. */
+export interface ColumnGrid {
+  startCol: number;
+  width: number;
+  cps: number;
+}
+
+/** How much coarser than the pixel grid a preview buffer is, along both axes. */
+export const ZOOM_PREVIEW_DOWNSCALE = 2;
+/** Extra time a preview buffer holds on each side, as a fraction of the view. */
+const ZOOM_PREVIEW_MARGIN = 0.25;
+/** Physical pixels one buffer column may be stretched over before it's rebuilt. */
+const ZOOM_PREVIEW_MAX_STRETCH = 3;
+
+export const zoomPreviewGrid = (startTime: number, endTime: number, renderCps: number): ColumnGrid => {
+  const cps = renderCps / ZOOM_PREVIEW_DOWNSCALE;
+  const margin = (endTime - startTime) * ZOOM_PREVIEW_MARGIN;
+  return {
+    startCol: Math.floor((startTime - margin) * cps) - 1,
+    width: Math.max(1, Math.ceil((endTime - startTime + 2 * margin) * cps) + 3),
+    cps,
+  };
+};
+
+/** Can the buffer be stretched to show this view, or does it need rebuilding? */
+export const bufferServesZoom = (
+  buffer: ColumnGrid,
+  startTime: number,
+  endTime: number,
+  durationSec: number,
+  renderCps: number,
+): boolean =>
+  buffer.cps > 0 &&
+  renderCps / buffer.cps <= ZOOM_PREVIEW_MAX_STRETCH &&
+  buffer.startCol / buffer.cps <= Math.max(0, startTime) &&
+  (buffer.startCol + buffer.width) / buffer.cps >= Math.min(endTime, durationSec);
+
+// ---------------------------------------------------------------------------
 // Zoom-prop reconciliation.
 //
 // The spectrogram owns the live zoom in refs (a wheel/pinch step has to reach

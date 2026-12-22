@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { timeToX, xToTime, computeLabelPlacement, computeButtonAnchorX, maxScroll, centerScrollLeft, resolveRenderCps, reconcileZoomProp } from '../utils/viewportTransform';
+import { timeToX, xToTime, computeLabelPlacement, computeButtonAnchorX, maxScroll, centerScrollLeft, resolveRenderCps, reconcileZoomProp, bufferServesZoom, zoomPreviewGrid } from '../utils/viewportTransform';
 
 describe('viewportTransform', () => {
   it('timeToX maps time to pixels relative to the scroll offset', () => {
@@ -255,6 +255,42 @@ describe('resolveRenderCps', () => {
     it('leaves pps alone before the container has been measured', () => {
       const live = { zoomSec: 100, pixelsPerSecond: 0 };
       expect(reconcileZoomProp(50, 0, live, null)).toEqual({ zoomSec: 50, pixelsPerSecond: 0 });
+    });
+  });
+
+  describe('zoom preview', () => {
+    // 1000 px over 100 s, in the middle of an hour.
+    const cps = 10;
+    const sharp = { startCol: 9999, width: 1003, cps }; // 999.9 s to 1100.2 s
+
+    it('stretches the buffer while zooming in, up to a limit', () => {
+      expect(bufferServesZoom(sharp, 1000, 1100, 3600, cps)).toBe(true);
+      expect(bufferServesZoom(sharp, 1025, 1075, 3600, cps * 2)).toBe(true);
+      expect(bufferServesZoom(sharp, 1040, 1060, 3600, cps * 5)).toBe(false);
+    });
+
+    it('rebuilds when the view reaches past either end of the buffer', () => {
+      expect(bufferServesZoom(sharp, 990, 1090, 3600, cps)).toBe(false);
+      expect(bufferServesZoom(sharp, 1010, 1110, 3600, cps)).toBe(false);
+    });
+
+    it('needs no columns before the file starts or after it ends', () => {
+      const whole = { startCol: -1, width: 1003, cps }; // -0.1 s to 100.2 s
+      expect(bufferServesZoom(whole, -20, 120, 100, cps)).toBe(true);
+      expect(bufferServesZoom(whole, 0, 120, 110, cps)).toBe(false);
+    });
+
+    it('a preview buffer serves the view it was built for and some zooming out', () => {
+      for (const start of [0, 12.34, 1000]) {
+        const grid = zoomPreviewGrid(start, start + 100, cps);
+        expect(bufferServesZoom(grid, start, start + 100, 3600, cps)).toBe(true);
+        expect(bufferServesZoom(grid, start - 20, start + 120, 3600, cps / 1.4)).toBe(true);
+        expect(bufferServesZoom(grid, start - 40, start + 140, 3600, cps / 1.8)).toBe(false);
+      }
+    });
+
+    it('has nothing to stretch before the first build', () => {
+      expect(bufferServesZoom({ startCol: 0, width: 300, cps: -1 }, 0, 10, 3600, cps)).toBe(false);
     });
   });
 });

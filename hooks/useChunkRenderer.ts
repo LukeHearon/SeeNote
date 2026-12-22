@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef } from 'react';
 import { SpectrogramSettings } from '../types';
 import { drawSpectrogramChunk, sampleChunkColumnInto } from '../utils/spectrogramPixels';
 import { MultiTierSpectrogramCache } from '../MultiTierSpectrogramCache';
-import { resolveRenderCps } from '../utils/viewportTransform';
+import { bufferServesZoom, resolveRenderCps, zoomPreviewGrid, ZOOM_PREVIEW_DOWNSCALE } from '../utils/viewportTransform';
 import { syncCanvasBitmap } from '../utils/canvasDpr';
 import { Timeline, sourceRangesForDisplayRange } from '../utils/subsetTimeline';
 
@@ -29,6 +29,9 @@ export interface ChunkRendererParams {
   // Same value as the ref, taken as a prop purely so `draw` is recreated and the
   // dirty flag set when the zoom genuinely changes.
   pixelsPerSecond: number;
+  // True while a continuous zoom is under way: the buffer is stretched rather than
+  // rebuilt (see bufferServesZoom). The caller marks the draw dirty when it ends.
+  zoomPreviewRef: React.MutableRefObject<boolean>;
   // DISPLAY duration and the display->source map. Every column below is placed
   // by display time and its data looked up by source time; with no subset the
   // timeline is the identity and the two are the same number, so this path is
@@ -71,6 +74,7 @@ export function useChunkRenderer({
   scrollLeftRef,
   pixelsPerSecondRef,
   pixelsPerSecond: pixelsPerSecondProp,
+  zoomPreviewRef,
   duration,
   timeline,
   settings,
@@ -233,12 +237,15 @@ export function useChunkRenderer({
         // data interpolated (fillColumn below), so stage 2 never rescales.
         // Also keeps the buffer proportional to the window, not the file.
         // See resolveRenderCps.
-        const cps = resolveRenderCps(pixelsPerSecond, dpr);
+        // A zoom in progress builds on a coarser, wider grid instead.
+        const renderCps = resolveRenderCps(pixelsPerSecond, dpr);
+        const preview = zoomPreviewRef.current ? zoomPreviewGrid(startTime, endTime, renderCps) : null;
+        const cps = preview?.cps ?? renderCps;
 
         // Compute the offscreen backbuffer extent. One offscreen pixel per STFT
         // column at the active tier. Add 1-col margin on the left so sub-pixel
         // drawImage shift never reads past the buffer.
-        const bbStartCol = Math.floor(startTime * cps) - 1;
+        const bbStartCol = preview?.startCol ?? Math.floor(startTime * cps) - 1;
         // Width is a STABLE column span derived from the (fixed-per-zoom) visible
         // duration, not from ceil(endTime*cps). The latter wobbles between N and
         // N+1 as startTime slides sub-column, which resized the offscreen every
@@ -247,8 +254,8 @@ export function useChunkRenderer({
         // path stays engaged. +3 columns of margin covers the sub-column slop on
         // both edges plus the left margin above.
         const visibleDurationSec = cssWidth / pixelsPerSecond;
-        const bbWidth = Math.max(1, Math.ceil(visibleDurationSec * cps) + 3);
-        const bbStartTime = bbStartCol / cps;
+        const bbWidth = preview?.width ?? Math.max(1, Math.ceil(visibleDurationSec * cps) + 3);
+        const bbHeight = preview ? Math.ceil(canvas.height / ZOOM_PREVIEW_DOWNSCALE) : canvas.height;
 
         // The chunk (and the tier it came from) that supplies absolute column
         // `absCol`, or null when the column has no usable data. The ONE place
@@ -351,7 +358,7 @@ export function useChunkRenderer({
         const prevStartCol = prevBbStartColRef.current;
         const columnsShifted = prevStartCol !== null ? bbStartCol - prevStartCol : Infinity;
         const offscreenReady =
-            offscreen.width === bbWidth && offscreen.height === canvas.height;
+            offscreen.width === bbWidth && offscreen.height === bbHeight;
         // columnsShifted === 0 is the common steady-playback case: the view moved
         // forward by less than one whole column since last frame, so the offscreen
         // buffer is still exactly correct and we only need to re-blit it with the
@@ -386,176 +393,183 @@ export function useChunkRenderer({
             offscreenReady &&
             !cpsChanged;
 
-        if (offscreen.width !== bbWidth) offscreen.width = bbWidth;
-        if (offscreen.height !== canvas.height) offscreen.height = canvas.height;
-        let offCtx = offscreen.getContext('2d');
-        if (!offCtx) return;
+        // Mid-zoom, the buffer already there will do if it can be stretched to fit.
+        const stretchBuffer = preview !== null && prevStartCol !== null && !dataChanged && bufferServesZoom(
+          { startCol: prevStartCol, width: offscreen.width, cps: prevCpsRef.current },
+          startTime, endTime, duration, renderCps);
 
-        offCtx.imageSmoothingEnabled = false;
+        if (!stretchBuffer) {
+          if (offscreen.width !== bbWidth) offscreen.width = bbWidth;
+          if (offscreen.height !== bbHeight) offscreen.height = bbHeight;
+          let offCtx = offscreen.getContext('2d');
+          if (!offCtx) return;
 
-        // Per-column tier record for the current buffer (0 = unpainted, else tier+1).
-        // Grown to bbWidth; the full-redraw path rewrites it wholesale, the
-        // incremental path keeps it in sync as it shifts and repaints.
-        if (offTierRef.current.length < bbWidth) {
-          offTierRef.current = new Uint8Array(Math.ceil(bbWidth / 64) * 64);
-        }
-        const offTier = offTierRef.current;
+          offCtx.imageSmoothingEnabled = false;
 
-        // Paint a contiguous run of offscreen columns [destStartCol, +count) from
-        // current cache state: build their column data and colormap them straight
-        // into the offscreen strip (columns with no data land transparent, so they
-        // read as background rather than stale pixels). Records each
-        // column's source tier (tier+1, or 0 if no data) into offTier. Shared by the
-        // new-edge render and the interior dirty-fill so the column-sampling math
-        // lives in exactly one place.
-        const paintColumns = (destStartCol: number, count: number) => {
-          if (count <= 0) return;
-          const ivNeeded = count * nFreqBins;
-          if (incrVdBuf.current.length < ivNeeded) {
-            incrVdBuf.current = new Uint16Array(Math.ceil(count / 64) * 64 * nFreqBins);
-          } else {
-            incrVdBuf.current.fill(0, 0, ivNeeded);
+          // Per-column tier record for the current buffer (0 = unpainted, else tier+1).
+          // Grown to bbWidth; the full-redraw path rewrites it wholesale, the
+          // incremental path keeps it in sync as it shifts and repaints.
+          if (offTierRef.current.length < bbWidth) {
+            offTierRef.current = new Uint8Array(Math.ceil(bbWidth / 64) * 64);
           }
-          const vd = incrVdBuf.current.subarray(0, ivNeeded);
-          if (incrCbBuf.current.length < count) {
-            incrCbBuf.current = new Uint8Array(Math.ceil(count / 64) * 64);
-          } else {
-            incrCbBuf.current.fill(0, 0, count);
-          }
-          const cb = incrCbBuf.current.subarray(0, count);
-          for (let i = 0; i < count; i++) {
-            cb[i] = fillColumn(bbStartCol + destStartCol + i, vd, i * nFreqBins);
-          }
-          // Written straight into the offscreen with putImageData, which
-          // replaces the strip's pixels outright (unbuilt columns included, as
-          // transparent). Never via a scratch canvas and drawImage: one frame can
-          // paint several runs — under a subset each kept stretch's chunk lands
-          // separately — and they all went through the SAME scratch canvas.
-          // WebKit (the Tauri webview on macOS) does not reliably finish one
-          // canvas-to-canvas copy before the next run overwrites the scratch, so
-          // an earlier run received a later run's pixels: one subset segment
-          // drawn as a copy of another. The tier record says both are fine, so
-          // nothing repaints them until a zoom forces a full redraw.
-          drawSpectrogramChunk(
-            offCtx, vd, nFreqBins,
-            count, offscreen.height,
-            settings.minFreq, settings.maxFreq, sampleRate, settings.frequencyScale,
-            settings.displayFloor, settings.displayCeil,
-            cb, destStartCol,
-          );
-          for (let i = 0; i < count; i++) offTier[destStartCol + i] = cb[i];
-        };
+          const offTier = offTierRef.current;
 
-        if (canIncremental) {
-          // ── Incremental path ────────────────────────────────────────────────
-          // 1. Shift the offscreen buffer (and its tier record) by columnsShifted,
-          //    then repaint only the newly-exposed edge. Forward (positive) moves
-          //    content left and exposes columns on the right; backward is the exact
-          //    mirror — content right, new columns on the left.
-          //    columnsShifted === 0 (sub-column steady-playback move) skips both —
-          //    the buffer is already correct and only the sub-pixel re-blit changes.
-          if (columnsShifted !== 0) {
-            const forward = columnsShifted > 0;
-            // Columns that survive the shift, and where they land afterwards.
-            const keptWidth = bbWidth - shiftAbs;
-            // Where the newly-exposed run lands.
-            const newStart = forward ? keptWidth : 0;
-            // Shift by copying into a SECOND, freshly cleared canvas and swapping
-            // the two — never by drawing the offscreen onto itself. A self-blit
-            // is specified to snapshot the source first, but WebKit (the Tauri
-            // webview on macOS) does not reliably do so for an accelerated canvas:
-            // stretches of the buffer kept old content at the old position, which
-            // read as a block of spectrogram "cloned" along X that the
-            // incremental path never revisits (its tier record says the columns
-            // are fine) until a zoom forces a full redraw. A clear-then-copy into
-            // another canvas also means transparent (unbuilt) source columns land
-            // as transparent, rather than leaving the previous pixels underneath
-            // as a source-over self-blit did.
-            const back = backCanvasRef.current ?? document.createElement('canvas');
-            if (back.width !== bbWidth) back.width = bbWidth;
-            if (back.height !== offscreen.height) back.height = offscreen.height;
-            const backCtx = back.getContext('2d');
-            if (!backCtx) return;
-            backCtx.imageSmoothingEnabled = false;
-            backCtx.clearRect(0, 0, bbWidth, back.height);
-            backCtx.drawImage(offscreen, -columnsShifted, 0);
-            backCanvasRef.current = offscreen;
-            offscreenCanvasRef.current = back;
-            offscreen = back;
-            offCtx = backCtx;
-            if (forward) {
-              offTier.copyWithin(0, shiftAbs, bbWidth);
+          // Paint a contiguous run of offscreen columns [destStartCol, +count) from
+          // current cache state: build their column data and colormap them straight
+          // into the offscreen strip (columns with no data land transparent, so they
+          // read as background rather than stale pixels). Records each
+          // column's source tier (tier+1, or 0 if no data) into offTier. Shared by the
+          // new-edge render and the interior dirty-fill so the column-sampling math
+          // lives in exactly one place.
+          const paintColumns = (destStartCol: number, count: number) => {
+            if (count <= 0) return;
+            const ivNeeded = count * nFreqBins;
+            if (incrVdBuf.current.length < ivNeeded) {
+              incrVdBuf.current = new Uint16Array(Math.ceil(count / 64) * 64 * nFreqBins);
             } else {
-              offTier.copyWithin(shiftAbs, 0, keptWidth);
+              incrVdBuf.current.fill(0, 0, ivNeeded);
             }
-            offTier.fill(0, newStart, newStart + shiftAbs);
-            paintColumns(newStart, shiftAbs);
-          }
+            const vd = incrVdBuf.current.subarray(0, ivNeeded);
+            if (incrCbBuf.current.length < count) {
+              incrCbBuf.current = new Uint8Array(Math.ceil(count / 64) * 64);
+            } else {
+              incrCbBuf.current.fill(0, 0, count);
+            }
+            const cb = incrCbBuf.current.subarray(0, count);
+            for (let i = 0; i < count; i++) {
+              cb[i] = fillColumn(bbStartCol + destStartCol + i, vd, i * nFreqBins);
+            }
+            // Written straight into the offscreen with putImageData, which
+            // replaces the strip's pixels outright (unbuilt columns included, as
+            // transparent). Never via a scratch canvas and drawImage: one frame can
+            // paint several runs — under a subset each kept stretch's chunk lands
+            // separately — and they all went through the SAME scratch canvas.
+            // WebKit (the Tauri webview on macOS) does not reliably finish one
+            // canvas-to-canvas copy before the next run overwrites the scratch, so
+            // an earlier run received a later run's pixels: one subset segment
+            // drawn as a copy of another. The tier record says both are fine, so
+            // nothing repaints them until a zoom forces a full redraw.
+            drawSpectrogramChunk(
+              offCtx, vd, nFreqBins,
+              count, offscreen.height,
+              settings.minFreq, settings.maxFreq, sampleRate, settings.frequencyScale,
+              settings.displayFloor, settings.displayCeil,
+              cb, destStartCol,
+            );
+            for (let i = 0; i < count; i++) offTier[destStartCol + i] = cb[i];
+          };
 
-          // 2. Repaint interior columns whose data changed since last frame — newly
-          //    arrived (0 → built) or resolved to a finer tier. This is what lets the
-          //    incremental path stay engaged while the viewport is still building:
-          //    per-column work proportional to what actually changed, not a whole-
-          //    buffer redraw every frame. Skipped once the viewport is fully resolved
-          //    (nothing left to fill or upgrade), so steady playback pays only the
-          //    edge render + re-blit. Columns are grouped into contiguous runs so each
-          //    paint covers a span rather than one column at a time.
-          if (!viewportResolved || dataChanged) {
-            let runStart = -1;
-            for (let i = 0; i <= bbWidth; i++) {
-              let dirty = false;
-              if (i < bbWidth) {
-                const found = lookupColumn(bbStartCol + i);
-                dirty = (found ? found.tier + 1 : 0) !== offTier[i];
+          if (canIncremental) {
+            // ── Incremental path ────────────────────────────────────────────────
+            // 1. Shift the offscreen buffer (and its tier record) by columnsShifted,
+            //    then repaint only the newly-exposed edge. Forward (positive) moves
+            //    content left and exposes columns on the right; backward is the exact
+            //    mirror — content right, new columns on the left.
+            //    columnsShifted === 0 (sub-column steady-playback move) skips both —
+            //    the buffer is already correct and only the sub-pixel re-blit changes.
+            if (columnsShifted !== 0) {
+              const forward = columnsShifted > 0;
+              // Columns that survive the shift, and where they land afterwards.
+              const keptWidth = bbWidth - shiftAbs;
+              // Where the newly-exposed run lands.
+              const newStart = forward ? keptWidth : 0;
+              // Shift by copying into a SECOND, freshly cleared canvas and swapping
+              // the two — never by drawing the offscreen onto itself. A self-blit
+              // is specified to snapshot the source first, but WebKit (the Tauri
+              // webview on macOS) does not reliably do so for an accelerated canvas:
+              // stretches of the buffer kept old content at the old position, which
+              // read as a block of spectrogram "cloned" along X that the
+              // incremental path never revisits (its tier record says the columns
+              // are fine) until a zoom forces a full redraw. A clear-then-copy into
+              // another canvas also means transparent (unbuilt) source columns land
+              // as transparent, rather than leaving the previous pixels underneath
+              // as a source-over self-blit did.
+              const back = backCanvasRef.current ?? document.createElement('canvas');
+              if (back.width !== bbWidth) back.width = bbWidth;
+              if (back.height !== offscreen.height) back.height = offscreen.height;
+              const backCtx = back.getContext('2d');
+              if (!backCtx) return;
+              backCtx.imageSmoothingEnabled = false;
+              backCtx.clearRect(0, 0, bbWidth, back.height);
+              backCtx.drawImage(offscreen, -columnsShifted, 0);
+              backCanvasRef.current = offscreen;
+              offscreenCanvasRef.current = back;
+              offscreen = back;
+              offCtx = backCtx;
+              if (forward) {
+                offTier.copyWithin(0, shiftAbs, bbWidth);
+              } else {
+                offTier.copyWithin(shiftAbs, 0, keptWidth);
               }
-              if (dirty) {
-                if (runStart === -1) runStart = i;
-              } else if (runStart !== -1) {
-                paintColumns(runStart, i - runStart);
-                runStart = -1;
+              offTier.fill(0, newStart, newStart + shiftAbs);
+              paintColumns(newStart, shiftAbs);
+            }
+
+            // 2. Repaint interior columns whose data changed since last frame — newly
+            //    arrived (0 → built) or resolved to a finer tier. This is what lets the
+            //    incremental path stay engaged while the viewport is still building:
+            //    per-column work proportional to what actually changed, not a whole-
+            //    buffer redraw every frame. Skipped once the viewport is fully resolved
+            //    (nothing left to fill or upgrade), so steady playback pays only the
+            //    edge render + re-blit. Columns are grouped into contiguous runs so each
+            //    paint covers a span rather than one column at a time.
+            if (!viewportResolved || dataChanged) {
+              let runStart = -1;
+              for (let i = 0; i <= bbWidth; i++) {
+                let dirty = false;
+                if (i < bbWidth) {
+                  const found = lookupColumn(bbStartCol + i);
+                  dirty = (found ? found.tier + 1 : 0) !== offTier[i];
+                }
+                if (dirty) {
+                  if (runStart === -1) runStart = i;
+                } else if (runStart !== -1) {
+                  paintColumns(runStart, i - runStart);
+                  runStart = -1;
+                }
               }
             }
-          }
-        } else {
-          // ── Full redraw path ─────────────────────────────────────────────────
-          // Reuse component-level buffers — grow-only, rounded to 64-col buckets.
-          const vdNeeded = bbWidth * nFreqBins;
-          if (viewportDataBuf.current.length < vdNeeded) {
-            viewportDataBuf.current = new Uint16Array(Math.ceil(bbWidth / 64) * 64 * nFreqBins);
           } else {
-            viewportDataBuf.current.fill(0, 0, vdNeeded);
-          }
-          const viewportData = viewportDataBuf.current.subarray(0, vdNeeded);
+            // ── Full redraw path ─────────────────────────────────────────────────
+            // Reuse component-level buffers — grow-only, rounded to 64-col buckets.
+            const vdNeeded = bbWidth * nFreqBins;
+            if (viewportDataBuf.current.length < vdNeeded) {
+              viewportDataBuf.current = new Uint16Array(Math.ceil(bbWidth / 64) * 64 * nFreqBins);
+            } else {
+              viewportDataBuf.current.fill(0, 0, vdNeeded);
+            }
+            const viewportData = viewportDataBuf.current.subarray(0, vdNeeded);
 
-          if (colBuiltBuf.current.length < bbWidth) {
-            colBuiltBuf.current = new Uint8Array(Math.ceil(bbWidth / 64) * 64);
-          } else {
-            colBuiltBuf.current.fill(0, 0, bbWidth);
-          }
-          const colBuilt = colBuiltBuf.current.subarray(0, bbWidth);
+            if (colBuiltBuf.current.length < bbWidth) {
+              colBuiltBuf.current = new Uint8Array(Math.ceil(bbWidth / 64) * 64);
+            } else {
+              colBuiltBuf.current.fill(0, 0, bbWidth);
+            }
+            const colBuilt = colBuiltBuf.current.subarray(0, bbWidth);
 
-          for (let i = 0; i < bbWidth; i++) {
-            colBuilt[i] = fillColumn(bbStartCol + i, viewportData, i * nFreqBins);
+            for (let i = 0; i < bbWidth; i++) {
+              colBuilt[i] = fillColumn(bbStartCol + i, viewportData, i * nFreqBins);
+            }
+
+            drawSpectrogramChunk(
+              offCtx, viewportData, nFreqBins,
+              offscreen.width, offscreen.height,
+              settings.minFreq, settings.maxFreq, sampleRate, settings.frequencyScale,
+              settings.displayFloor, settings.displayCeil,
+              colBuilt,
+            );
+            // Sync the persistent tier record to what was just painted.
+            offTier.set(colBuilt);
           }
 
-          drawSpectrogramChunk(
-            offCtx, viewportData, nFreqBins,
-            offscreen.width, offscreen.height,
-            settings.minFreq, settings.maxFreq, sampleRate, settings.frequencyScale,
-            settings.displayFloor, settings.displayCeil,
-            colBuilt,
-          );
-          // Sync the persistent tier record to what was just painted.
-          offTier.set(colBuilt);
+          prevBbStartColRef.current = bbStartCol;
+          prevCpsRef.current = cps;
+          prevScanCacheVersionRef.current = cacheVersion;
         }
-
-        prevBbStartColRef.current = bbStartCol;
-        prevCpsRef.current = cps;
-        prevScanCacheVersionRef.current = cacheVersion;
 
         // Blit offscreen → visible canvas with a sub-pixel destination offset.
-        // The buffer is one column per physical pixel (cps === pps·dpr), so
-        // the scale is exactly 1:1: the browser's bilinear only ever blends
+        // Outside a zoom the buffer is one column per physical pixel
+        // (cps === pps·dpr), so the scale is exactly 1:1: the browser's bilinear only ever blends
         // each column with its immediate neighbour by the fractional phase.
         // That is what makes the scroll smooth AND stable — a non-unit ratio
         // here beats against the pixel grid (crawling moire, flicker), and
@@ -563,11 +577,15 @@ export function useChunkRenderer({
         // steppy and mid rates juddery. The residual artifact is fundamental
         // and mild: a feature exactly one pixel wide dims slightly while it
         // straddles two pixels mid-crossing.
-        const dxPhys = (bbStartTime - startTime) * pixelsPerSecond * dpr;
+        // Placed from the grid the buffer was really built on, which mid-zoom
+        // isn't this frame's: that keeps a stretched buffer on the time axis.
+        const bufferCps = prevCpsRef.current;
+        const dxPhys = ((prevBbStartColRef.current ?? bbStartCol) / bufferCps - startTime) * pixelsPerSecond * dpr;
+        const drawWidth = bufferCps === renderCps ? offscreen.width : offscreen.width * (renderCps / bufferCps);
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(offscreen, 0, 0, bbWidth, offscreen.height,
-                      dxPhys, 0, bbWidth, canvas.height);
+        ctx.drawImage(offscreen, 0, 0, offscreen.width, offscreen.height,
+                      dxPhys, 0, drawWidth, canvas.height);
 
         // Paint end-of-file region with the background color so it's distinct
         // from zero-value spectrogram data.
@@ -600,7 +618,7 @@ export function useChunkRenderer({
       isBuildingRef.current = building;
       setIsBuilding(building);
     }
-  }, [chunkCache, sampleRate, scrollLeftRef, pixelsPerSecondRef, duration, timeline, settings.fftSize, settings.minFreq, settings.maxFreq, settings.frequencyScale, settings.displayFloor, settings.displayCeil, isProcessing, canvasRef, offscreenCanvasRef, setIsBuilding]);
+  }, [chunkCache, sampleRate, scrollLeftRef, pixelsPerSecondRef, duration, timeline, settings.fftSize, settings.minFreq, settings.maxFreq, settings.frequencyScale, settings.displayFloor, settings.displayCeil, isProcessing, canvasRef, offscreenCanvasRef, zoomPreviewRef, setIsBuilding]);
 
   return { draw };
 }

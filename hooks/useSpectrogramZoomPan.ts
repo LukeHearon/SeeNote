@@ -25,6 +25,8 @@ interface ZoomPanParams {
   pendingZoomPublishRef: React.MutableRefObject<boolean>;
   lastManualScrollRef: React.MutableRefObject<number>;
   publishZoom: (zoomSec: number) => void;
+  /** Called per event of a continuous zoom: draw it as a stretch until it settles. */
+  previewZoom: () => void;
   setScroll: (v: number, source?: string) => void;
   playheadLocked: boolean;
   isPlaying: boolean;
@@ -38,7 +40,7 @@ interface ZoomPanParams {
  */
 export function useSpectrogramZoomPan({
   containerRef, containerWidth, duration, zoomSec, zoomSecRef, scrollLeftRef, pixelsPerSecondRef,
-  lastZoomEventRef, pendingZoomPublishRef, lastManualScrollRef, publishZoom, setScroll,
+  lastZoomEventRef, pendingZoomPublishRef, lastManualScrollRef, publishZoom, previewZoom, setScroll,
   playheadLocked, isPlaying, currentTimeStore,
 }: ZoomPanParams) {
   // Live pps throughout: during a zoom commit the prop lags the ref, and a
@@ -138,6 +140,7 @@ export function useSpectrogramZoomPan({
       // step behind.
       if (inGesture) {
         pendingZoomPublishRef.current = true;
+        previewZoom();
       } else {
         pendingZoomPublishRef.current = false;
         publishZoom(newZoomSec);
@@ -156,7 +159,7 @@ export function useSpectrogramZoomPan({
       lastManualScrollRef.current = Date.now();
       setScroll(clamp(scrollLeftRef.current + panAmount, 0, maxScroll), 'wheel');
     }
-  }, [zoomSec, duration, containerWidth, publishZoom, playheadLocked, isPlaying, currentTimeStore, setScroll]);
+  }, [zoomSec, duration, containerWidth, publishZoom, previewZoom, playheadLocked, isPlaying, currentTimeStore, setScroll]);
 
   // Native and non-passive: React's own wheel listener is passive, so an
   // `onWheel` prop cannot preventDefault the webview's ctrl+wheel page zoom.

@@ -7,10 +7,14 @@ import { columnLayout } from '../utils/fileTreeColumns';
 import {
   applyExpandAction, buildTree, ExpandAction, filterUnderDir, flattenTree, getAncestorPaths, getExpandAction, toggleDirInSet, TreeNode,
 } from '../utils/fileTreeBuild';
+import {
+  FILE_ICON_PX, FLAT_INDENT, PlacedName, rowCrumb, rowIndexAt, rowName, rowOffsets, widestNames,
+} from '../utils/fileTreeRows';
 import { FilePanelHeaderButtons } from './controls/FilePanelHeaderButtons';
 import SidebarSection from './SidebarSection';
 import ContextMenu, { ContextMenuItem } from './ContextMenu';
 import FileTreeScrollbar from './FileTreeScrollbar';
+import VirtualRows, { scrolledPast } from './VirtualRows';
 import PinnedBreadcrumb, { breadcrumbInset } from './PinnedBreadcrumb';
 import { FileRow, FolderRow, NonMediaToggle, NonMediaItem, FilenameTimeInfo } from './FileRow';
 import { fileTree as copy } from '../copy/ui';
@@ -142,6 +146,7 @@ function FileTree({
   const scrollToFolderRef = useRef<string | null>(null);
   const [expandedNonMedia, setExpandedNonMedia] = useState<Set<string>>(new Set());
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const rowListRef = useRef<HTMLDivElement>(null);
 
   // Mirror of enteredPath, so the effect below can tell a folder change the panel
   // made itself (which arrives here as an echo) from one imposed from outside.
@@ -307,6 +312,33 @@ function FileTree({
     const endIdx = Math.min(allFiles.length - 1, currentIdx >= 0 ? currentIdx + SHUFFLE_WINDOW : SHUFFLE_WINDOW * 2);
     return { startIdx, endIdx, visible: allFiles.slice(startIdx, endIdx + 1) };
   }, [shuffleMode, allFiles, currentTrack]);
+  // Where the rows are is worked out from the list, never by finding a row's
+  // element: only the ones near the view have one.
+  const treeOffsets = useMemo(() => rowOffsets(treeRows), [treeRows]);
+  /** Position in the scrolled content of a tree row, by index. */
+  const treeRowSpan = useCallback((el: HTMLElement, index: number) => {
+    if (index < 0) return null;
+    const listTop = el.scrollTop - scrolledPast(el, rowListRef.current);
+    return { top: listTop + treeOffsets[index], bottom: listTop + treeOffsets[index + 1] };
+  }, [treeOffsets]);
+  const activeIndex = useMemo(
+    () => treeRows.findIndex(r => r.kind === 'file' && r.node.path === currentTrack),
+    [treeRows, currentTrack],
+  );
+  const findActiveRow = useCallback((el: HTMLElement) => {
+    if (!shuffleMode) return treeRowSpan(el, activeIndex);
+    // Shuffle's short list is all in the page.
+    const row = el.querySelector('[data-active-file]');
+    if (!row) return null;
+    const rect = row.getBoundingClientRect();
+    const origin = el.getBoundingClientRect().top - el.scrollTop;
+    return { top: rect.top - origin, bottom: rect.bottom - origin };
+  }, [shuffleMode, treeRowSpan, activeIndex]);
+  const crumbAtTop = useCallback((el: HTMLElement) => {
+    // A pixel in, so a row that only just touches the edge doesn't count.
+    const row = treeRows[rowIndexAt(treeOffsets, scrolledPast(el, rowListRef.current) + 1)];
+    return row ? rowCrumb(row) : null;
+  }, [treeRows, treeOffsets]);
   const ancestorPaths = useMemo(() => getAncestorPaths(currentTrack, effectiveRoot), [currentTrack, effectiveRoot]);
 
   // Changes whenever what's on screen may have changed size or position —
@@ -318,10 +350,10 @@ function FileTree({
   //   visible row below the breadcrumb
   // - if it's below the viewport, make it the last visible row
   //
-  // The row may not be in the DOM on the render where `currentTrack` changes —
+  // The row may not be listed on the render where `currentTrack` changes —
   // the ancestor-expanding effect above is a plain effect, so it reveals the row
   // a render later. The request is therefore held in a ref and consumed on
-  // whichever render first paints the row. `expandedDirs` is in the deps purely
+  // whichever render first lists the row. `expandedDirs` is in the deps purely
   // to get that retry.
   const scrolledForTrackRef = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -332,18 +364,13 @@ function FileTree({
     if (!pendingActiveScrollRef.current) return;
     const el = scrollContainerRef.current;
     if (!el) return;
-    const activeEl = el.querySelector('[data-active-file]') as HTMLElement | null;
-    if (!activeEl) return; // stays pending until the row exists
+    const active = findActiveRow(el);
+    if (!active) return; // stays pending until the row is listed
     pendingActiveScrollRef.current = false;
-    const containerRect = el.getBoundingClientRect();
-    const elRect = activeEl.getBoundingClientRect();
-    const topRelative = elRect.top - containerRect.top;
-    const bottomRelative = elRect.bottom - containerRect.top;
-    if (topRelative < breadcrumbInset(el, el.scrollTop)) {
-      const target = el.scrollTop + topRelative;
-      el.scrollTop = target - breadcrumbInset(el, target);
-    } else if (bottomRelative > el.clientHeight) {
-      el.scrollTop += bottomRelative - el.clientHeight;
+    if (active.top - el.scrollTop < breadcrumbInset(el, el.scrollTop)) {
+      el.scrollTop = active.top - breadcrumbInset(el, active.top);
+    } else if (active.bottom - el.scrollTop > el.clientHeight) {
+      el.scrollTop = active.bottom - el.clientHeight;
     }
   }, [currentTrack, expandedDirs]);
 
@@ -353,9 +380,8 @@ function FileTree({
     scrollToFolderRef.current = null;
     const el = scrollContainerRef.current;
     if (!el) return;
-    const target = el.querySelector(`[data-folder-path="${CSS.escape(path)}"]`) as HTMLElement | null;
-    if (!target) return;
-    el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    const target = treeRowSpan(el, treeRows.findIndex(r => r.kind === 'dir' && r.node.path === path));
+    if (target) el.scrollTop = target.top;
   }, [expandedDirs]);
 
   // Width available to rows, which decides whether the result columns fit.
@@ -368,25 +394,27 @@ function FileTree({
     setListWidth(el.clientWidth);
     return () => ro.disconnect();
   }, [collapsed, sectionCollapsed]);
-  // How far right the longest rendered name reaches, measured off the names'
-  // own (unclipped) text. Columns only appear beside names that fit, so this
-  // is what they have to leave room for. Independent of the columns themselves
-  // (they sit to the right of the names), so showing one can't change it.
-  // Rows tag their name with an estimated reach, so only the few likeliest to
-  // be widest are measured rather than every row in the tree.
+  // How far right the longest listed name reaches. Columns only appear beside
+  // names that fit, so this is what they have to leave room for. The likeliest
+  // few are measured in a hidden copy (see the render), since the longest name's
+  // own row may not be in the page.
+  const measuredNames = useMemo(() => {
+    const names: (PlacedName | null)[] = shuffleView
+      ? shuffleView.visible.filter(isSupportedMediaFile).map(f => (
+          { text: stripExt(f.substring((rootDirectory?.length ?? -1) + 1)), left: FLAT_INDENT + FILE_ICON_PX }))
+      : treeRows.map(rowName);
+    return widestNames(names.filter((n): n is PlacedName => n !== null), NAME_MEASURE_CANDIDATES);
+  }, [treeRows, shuffleView, rootDirectory]);
+  const nameMeasureRef = useRef<HTMLDivElement>(null);
   const [nameNeededPx, setNameNeededPx] = useState(0);
   useLayoutEffect(() => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    const names = Array.from(el.querySelectorAll<HTMLElement>('[data-name-text]'));
-    names.sort((a, b) => Number(b.dataset.nameText) - Number(a.dataset.nameText));
-    const left = el.getBoundingClientRect().left;
+    if (!nameMeasureRef.current) return;
     let max = 0;
-    for (const n of names.slice(0, NAME_MEASURE_CANDIDATES)) {
-      max = Math.max(max, n.getBoundingClientRect().right - left);
-    }
+    Array.from(nameMeasureRef.current.children).forEach((el, i) => {
+      max = Math.max(max, measuredNames[i].left + el.getBoundingClientRect().width);
+    });
     setNameNeededPx(Math.ceil(max));
-  }, [layoutKey, collapsed, sectionCollapsed]);
+  }, [measuredNames, collapsed, sectionCollapsed]);
   const columns = useMemo(
     () => columnLayout(listWidth, Math.max(rootCounts.total, 1), showBuzzdetect, nameNeededPx),
     [listWidth, rootCounts.total, showBuzzdetect, nameNeededPx],
@@ -471,7 +499,6 @@ function FileTree({
             key={row.key}
             node={row.node}
             depth={row.depth}
-            parentPath={row.parentPath}
             expanded={row.expanded}
             isClosedAncestor={!row.expanded && ancestorPaths.has(row.node.path)}
             columns={columns}
@@ -488,7 +515,6 @@ function FileTree({
             path={row.node.path}
             label={row.node.name}
             depth={row.depth}
-            parentPath={row.parentPath}
             isActive={row.node.path === currentTrack}
             hasAnnotation={annotatedTracks.has(row.node.path)}
             hasBuzzdetect={buzzdetectTracks.has(row.node.path)}
@@ -501,7 +527,7 @@ function FileTree({
       case 'nonMediaToggle':
         return <NonMediaToggle key={row.key} path={row.path} count={row.count} depth={row.depth} expanded={row.expanded} onToggle={toggleNonMedia} />;
       case 'nonMediaItem':
-        return <NonMediaItem key={row.key} filePath={row.filePath} depth={row.depth} crumb={row.crumb} />;
+        return <NonMediaItem key={row.key} filePath={row.filePath} depth={row.depth} />;
     }
   };
 
@@ -556,7 +582,10 @@ function FileTree({
     >
       {/* File list — inner flex row keeps the scrollbar track a true sibling, not an overlay */}
       <div className="relative flex-1 min-h-0 flex overflow-hidden bg-slate-900 select-none">
-        <PinnedBreadcrumb containerRef={scrollContainerRef} syncKey={layoutKey} root={effectiveRoot} onEnterFolder={enterFolder} />
+        <div ref={nameMeasureRef} aria-hidden className="absolute invisible pointer-events-none whitespace-nowrap text-xs">
+          {measuredNames.map((n, i) => <span key={i} className="absolute">{n.text}</span>)}
+        </div>
+        <PinnedBreadcrumb containerRef={scrollContainerRef} syncKey={layoutKey} root={effectiveRoot} crumbAtTop={crumbAtTop} onEnterFolder={enterFolder} />
         <div
           ref={scrollContainerRef}
           className="flex-1 min-w-0 overflow-y-scroll no-scrollbar"
@@ -643,10 +672,12 @@ function FileTree({
         })()}
 
         {/* Normal tree mode */}
-        {!shuffleMode && treeRows.map(renderTreeRow)}
+        {!shuffleMode && (
+          <VirtualRows containerRef={scrollContainerRef} listRef={rowListRef} rows={treeRows} offsets={treeOffsets} renderRow={renderTreeRow} />
+        )}
         </div>{/* end scroll container */}
 
-        <FileTreeScrollbar containerRef={scrollContainerRef} syncKey={layoutKey} />
+        <FileTreeScrollbar containerRef={scrollContainerRef} syncKey={layoutKey} findActiveRow={findActiveRow} />
       </div>
 
       {isScanning && rootDirectory && (

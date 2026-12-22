@@ -83,6 +83,9 @@ export const PINCH_DELTA_PER_STEP = 60;
 // over one frame at 60Hz, and under the gap between hand-spun mouse notches, so
 // a notch is judged discrete and still publishes immediately.
 export const ZOOM_GESTURE_GAP_MS = 30;
+// How long after the last event of a continuous zoom the spectrogram is redrawn
+// at full detail. Until then it is stretched (see bufferServesZoom).
+export const ZOOM_SETTLE_MS = 120;
 
 // Canonical default for output rounding (used when project.outputRoundingDecimals is unset).
 export const DEFAULT_OUTPUT_ROUNDING_DECIMALS = 4;

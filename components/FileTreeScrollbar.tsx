@@ -13,9 +13,12 @@ const SNAP_THRESHOLD = 50;
 export default function FileTreeScrollbar({
   containerRef,
   syncKey,
+  findActiveRow,
 }: {
   containerRef: RefObject<HTMLDivElement | null>;
   syncKey: unknown;
+  /** Where the active file's row sits in the scrolled content (px), if it's listed. */
+  findActiveRow: (el: HTMLElement) => { top: number; bottom: number } | null;
 }) {
   const [metrics, setMetrics] = useState({ scrollTop: 0, scrollHeight: 1, clientHeight: 1 });
   const [activeFraction, setActiveFraction] = useState<number | null>(null);
@@ -25,15 +28,13 @@ export default function FileTreeScrollbar({
     const { scrollTop, scrollHeight, clientHeight } = el;
     setMetrics(prev => (prev.scrollTop === scrollTop && prev.scrollHeight === scrollHeight && prev.clientHeight === clientHeight
       ? prev : { scrollTop, scrollHeight, clientHeight }));
-    const activeEl = el.querySelector('[data-active-file]') as HTMLElement | null;
-    let frac: number | null = null;
-    if (activeEl && scrollHeight > 0) {
-      const relTop = activeEl.getBoundingClientRect().top - el.getBoundingClientRect().top + scrollTop;
-      frac = Math.max(0, Math.min(1, (relTop + activeEl.offsetHeight / 2) / scrollHeight));
-    }
+    const active = findActiveRow(el);
+    const frac = active && scrollHeight > 0
+      ? Math.max(0, Math.min(1, (active.top + active.bottom) / 2 / scrollHeight))
+      : null;
     activeFractionRef.current = frac;
     setActiveFraction(frac);
-  }, []);
+  }, [findActiveRow]);
   useScrollSync(containerRef, sync, syncKey);
 
   const { scrollTop, scrollHeight, clientHeight } = metrics;
