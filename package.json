@@ -12,7 +12,8 @@
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "perf": "node perf/run.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.10.1",
