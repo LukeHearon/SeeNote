@@ -98,6 +98,13 @@ pub fn run() {
         // app container regardless of call order relative to plugins.
         .manage(commands::audio::PcmStreamState::default())
         .manage(commands::window::PendingOpenFile::default())
+        // File bytes for <video> and VideoFrameSource, read off the main thread
+        // (see commands::media_protocol for why asset:// is not used for media).
+        .register_asynchronous_uri_scheme_protocol("media", |_ctx, request, responder| {
+            tauri::async_runtime::spawn_blocking(move || {
+                responder.respond(commands::media_protocol::respond(&request));
+            });
+        })
         .setup(|app| {
             // The main window is built here rather than from tauri.conf.json
             // alone ("create": false there) so it can answer `window.open`,
@@ -171,6 +178,7 @@ pub fn run() {
             commands::buzzdetect::read_buzzdetect_file,
             commands::buzzdetect_engine::buzzdetect_engine_info,
             commands::buzzdetect_engine::buzzdetect_default_app_path,
+            commands::buzzdetect_engine::buzzdetect_temp_dir,
             commands::buzzdetect_engine::start_buzzdetect_run,
             commands::buzzdetect_engine::stop_buzzdetect_run,
             commands::annotation_tools::list_annotation_tools,
@@ -190,6 +198,7 @@ pub fn run() {
             commands::credentials::set_git_credential,
             commands::credentials::delete_git_credential,
             commands::diagnostics::get_diagnostic_info,
+            commands::diagnostics::system_memory_bytes,
             commands::video_server::get_video_server_url,
             commands::updater::check_for_update,
             commands::updater::install_update,

@@ -7,6 +7,7 @@ import { createCurrentTimeStore } from '../utils/currentTimeStore';
 import { SpectrogramHandle } from '../components/Spectrogram';
 import { Selection, VideoMode, PlaybackTransport } from '../types';
 import { Timeline, sourceRangesForDisplayRange } from '../utils/subsetTimeline';
+import { shouldWaitForKeyframe } from '../utils/prefetchPlan';
 import { DEFAULT_UI_SETTINGS } from '../constants';
 import type { TimeDisplayUnit, ElapsedTimeDisplayUnit } from '../utils/helpers';
 import type { useExamplePlayer } from './useExamplePlayer';
@@ -30,6 +31,8 @@ interface UsePlaybackTransportArgs {
   videoPrefetchEndRef: React.MutableRefObject<number>;
   videoPrefetchBusyRef: React.MutableRefObject<boolean>;
   prerollVideo: (startSec: number, endSec?: number) => Promise<void>;
+  // Bumped when a frame source opens or closes (useVideoFrameSource).
+  frameSourceVersion: number;
   // The display↔source map. Omit it in windows that have no subset mode
   // (SingleFileWindow): the two axes are then the same thing and every
   // conversion below is skipped rather than run against a stale identity map.
@@ -110,6 +113,7 @@ export function usePlaybackTransport({
   videoPrefetchEndRef,
   videoPrefetchBusyRef,
   prerollVideo,
+  frameSourceVersion,
   timelineRef,
   spectrogramRef,
   examplePlayer,
@@ -224,7 +228,8 @@ export function usePlaybackTransport({
       const dur = sel && chunkStart < sel.end ? Math.min(fileDur, sel.end) : fileDur;
       // Never decode further ahead of the playhead than the frame cache holds:
       // past that, each new frame evicts one that is about to be shown.
-      const hardEnd = Math.min(dur, currentTimeRef.current + prefetchHorizon(src));
+      const horizon = prefetchHorizon(src);
+      const hardEnd = Math.min(dur, currentTimeRef.current + horizon);
       let chunkEnd = Math.min(chunkStart + PREFETCH_CHUNK_SEC, hardEnd);
       if (chunkStart >= chunkEnd) return;
       const ranges = timeline
@@ -240,6 +245,17 @@ export function usePlaybackTransport({
           ? timeline.spans[timeline.spanIndexAtDisplay(chunkEnd - 1e-6)].srcEnd
           : Infinity;
         const hardSrc = Math.min(spanEnd, last.end + (hardEnd - chunkEnd));
+        // If only the horizon keeps this chunk from reaching the next keyframe,
+        // wait: a later tick, with the playhead further on, can end it there.
+        // The next onTimeUpdate retries, as the chunk isn't marked busy.
+        if (shouldWaitForKeyframe({
+          nextKeyEndSrc: src.nextKeyframeEnd(last.start),
+          hardSrc,
+          reachSrc: Math.min(spanEnd, last.end + (dur - chunkEnd)),
+          srcToDisplay: chunkEnd - last.end,
+          horizonSec: horizon,
+          bufferedTo: prevBufferedTo,
+        })) return;
         const aligned = src.keyframeAlignedEnd(last.start, last.end, hardSrc);
         if (aligned > last.start && aligned !== last.end) {
           chunkEnd += aligned - last.end;
@@ -255,6 +271,7 @@ export function usePlaybackTransport({
         .catch(() => { videoPrefetchEndRef.current = prevBufferedTo; })
         .finally(() => {
           videoPrefetchBusyRef.current = false;
+          if (src !== frameSourceRef.current) return;
           // Chain immediately: don't wait for the next onTimeUpdate tick.
           // If the decode took longer than playback, the playhead may already
           // be close to the new buffer edge — kick the next chunk now.
@@ -292,7 +309,7 @@ export function usePlaybackTransport({
     engineRef.current = new AudioEngine({
       onTimeUpdate: (t) => {
         setPlayhead(t);
-        // Rolling video prefetch: keep frames decoded 5 s ahead of the playhead.
+        // Rolling video prefetch: keep frames decoded ahead of the playhead.
         // Only run when the canvas path is the live renderer; in `mixed` without
         // a selection (showing the <video> fallback) and in `fast`/`off`, this
         // would just waste decode CPU on hardware that already can't keep up.
@@ -302,7 +319,10 @@ export function usePlaybackTransport({
         const fsrc = frameSourceRef.current;
         if (canvasLive && fsrc && !videoPrefetchBusyRef.current) {
           const bufferedTo = videoPrefetchEndRef.current;
-          if (t + prefetchLead(timelineRef, fsrc) >= bufferedTo) kickVideoPrefetch(bufferedTo);
+          // A seek far past the edge leaves the edge where it was; restart
+          // from the playhead rather than decoding the stretch it skipped.
+          if (bufferedTo < t - 1) kickVideoPrefetch(t);
+          else if (t + prefetchLead(timelineRef, fsrc) >= bufferedTo) kickVideoPrefetch(bufferedTo);
         }
       },
       onPlaying,
@@ -342,8 +362,9 @@ export function usePlaybackTransport({
       mode: videoModeRef.current,
       hasSelection: selectionRef.current !== null,
       hasFrameSource: !!frameSourceRef.current,
+      timelineIsIdentity: !timelineRef || timelineRef.current.identity,
     })
-  ), [isAudioTrackRef, videoSrcRef, videoModeRef, selectionRef, frameSourceRef]);
+  ), [isAudioTrackRef, videoSrcRef, videoModeRef, selectionRef, frameSourceRef, timelineRef]);
 
   // The active transport. AudioEngine and VideoElementEngine expose the same
   // play/pause/seek/getMediaTime/setGain/setPlaybackSpeed/isPlaying surface, so
@@ -540,6 +561,14 @@ export function usePlaybackTransport({
   // Keep seekRef in sync with seek so the mount-time onEnded closure always calls the latest version
   useEffect(() => { seekRef.current = seek; }, [seek]);
 
+  // A frame source that just opened (a track opened, or a canvas mode picked)
+  // has nothing decoded yet. Decode the frame at the playhead, wherever it is,
+  // so the canvas doesn't show some other part of the file until play starts.
+  useEffect(() => {
+    if (!frameSourceRef.current || isPlaying) return;
+    seekRef.current?.(currentTimeRef.current);
+  }, [frameSourceVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Call when a selection is cancelled/cleared while it's driving playback's
   // bounded stop, so playback continues through to EOF instead of stopping at
   // the now-stale selection end ("ghost" stop point). Both engines implement
@@ -591,6 +620,13 @@ export function usePlaybackTransport({
     videoEngineRef.current?.pause();
     setIsPlaying(false);
     setIsBuffering(false);
+    // Hand the playhead to the transport taking over. Each engine keeps its
+    // own position, and the incoming one's is stale (a freshly mounted <video>
+    // element sits at 0), so without this the next play started from there.
+    // Child effects run first, so a newly mounted element is attached by now;
+    // one still loading applies the seek on `canplay`. Through seek() rather
+    // than the engine alone so the canvas also decodes the frame shown.
+    seekRef.current?.(currentTimeRef.current);
   }, [videoMode, isAudioTrack, videoSrc, selection, usesVideoTransport]);
 
   useHotkeys([

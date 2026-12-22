@@ -12,7 +12,7 @@ const READOUT = `document.querySelector('[data-help-target="current-time"] butto
 const PLAY = `{ const t = ${READOUT}; p.key(' '); await p.waitFor(() => ${READOUT} !== t, 15000, 'playback to start'); await p.sleep(500); }`;
 const STOP = `p.key(' '); await p.sleep(300);`;
 /** The tree's button cycles: open the folders, then show their files, then collapse. */
-const TREE_BUTTON = `document.querySelector('[data-help-target="file-panel-header"] button').click();`;
+const TREE_BUTTON = `document.querySelector('[data-help-target="file-panel-header"] button:is([data-tooltip^="Expand all"], [data-tooltip="Collapse all"])').click();`;
 const openTrack = name => `
   let row = p.byText('${name}', 'span,div'); if (!row) throw new Error('no row ${name}');
   row.click(); await p.sleep(1500);`;

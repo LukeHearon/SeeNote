@@ -1,9 +1,10 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { Activity, ArrowLeft, Bug, HelpCircle, Settings, X } from 'lucide-react';
 import { resolveVideoElementUrl } from './utils/videoUrl';
 import Spectrogram, { SpectrogramHandle } from './components/Spectrogram';
 import { useChunkCacheVersion } from './hooks/useChunkCacheVersion';
-import DebugConsole, { type DebugLog } from './components/DebugConsole';
+import DebugConsole from './components/DebugConsole';
+import { useDebugLog } from './hooks/useDebugLog';
 import { HelpHighlightHost } from './components/HelpHighlightHost';
 import TransportToolbar from './components/TransportToolbar';
 import TrackColumn from './components/TrackColumn';
@@ -17,7 +18,13 @@ import TooltipLayer from './components/TooltipLayer';
 import { Selection, SpectrogramSettings, VideoMode } from './types';
 import { DEFAULT_SPECTROGRAM_SETTINGS, DEFAULT_ZOOM_SEC, DEFAULT_SPLIT_RATIO, DEFAULT_LEFT_PANEL_WIDTH, SIDEBAR_SECTION_NEURONS, isVideoFile } from './constants';
 import { basename } from './utils/helpers';
-import { openFileDialog } from './utils/tauriCommands';
+import { buzzdetectTempDir, checkFileExists, openFileDialog, readBuzzdetectFile, removeFile } from './utils/tauriCommands';
+import { dirname } from './utils/projectPaths';
+import { useBuzzdetectRun } from './hooks/useBuzzdetectRun';
+import { partialMatchesClasses, runResultPaths } from './utils/buzzdetectAnalysis';
+import { useBuzzdetectEngine } from './hooks/useBuzzdetectEngine';
+import AnalyzeControls from './components/buzzdetect/AnalyzeControls';
+import ConfirmDialog from './components/ConfirmDialog';
 import { showHelpPage } from './utils/helpChannel';
 import { createViewportStore } from './utils/viewportStore';
 import { useActivationStack, escapeUnwindBinding } from './hooks/useActivationStack';
@@ -28,7 +35,6 @@ import { useWindowLiveHost, NO_PROJECT_LIVE_HANDLERS } from './hooks/useWindowLi
 import { usePanelLayout } from './hooks/usePanelLayout';
 import { useBandPassFilter } from './hooks/useBandPassFilter';
 import { useVideoFrameSource } from './hooks/useVideoFrameSource';
-import { canUseFrameSource } from './utils/VideoFrameSource';
 import { usePlaybackTransport } from './hooks/usePlaybackTransport';
 import { useArrowKeys } from './hooks/useArrowKeys';
 import { useShiftSweep } from './hooks/useShiftSweep';
@@ -95,11 +101,7 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
   useEffect(() => { isAudioTrackRef.current = isAudioTrack; }, [isAudioTrack]);
 
   const [showDebug, setShowDebug] = useState(false);
-  const [debugLogs, setDebugLogs] = useState<DebugLog[]>([]);
-  const addLog = useCallback((msg: string, type: 'info' | 'error' = 'info') => {
-    const time = new Date().toLocaleTimeString();
-    setDebugLogs(prev => [...prev, { time, msg, type }]);
-  }, []);
+  const { debugLogs, addLog } = useDebugLog();
 
   const activationStack = useActivationStack();
 
@@ -136,7 +138,7 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
     onLoadError: msg => { setBuzzdetectFile(null); setBuzzdetectError(msg); },
   });
   const { buzzdetectEnabled, setBuzzdetectEnabled, setBuzzdetectSubsetEnabled, toggleBuzzdetectSubset } = buzzdetect;
-  const subset = useSubsetTimeline(buzzdetect, duration, videoMode, !!filePath && !isAudioTrack && canUseFrameSource(filePath));
+  const subset = useSubsetTimeline(buzzdetect, duration, videoMode);
   const {
     timeline, displayDuration,
     subsetGrainSec, subsetSourceRanges,
@@ -144,9 +146,92 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
     subsetGrainRef, subsetSourceRangesRef, selectionToSource, selectAllSpanAt,
   } = subset;
 
+  // Analyzing this file with buzzdetect: the engine walks the file's own folder
+  // for just it, and writes beside it or, with saving off, into a temporary
+  // folder of its own. Results stream into the panel as they're made.
+  const [buzzdetectTemp, setBuzzdetectTemp] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    buzzdetectTempDir(filePath).then(d => { if (!cancelled) setBuzzdetectTemp(d); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [filePath]);
+  const saveBesideFile = singleFileSettings.buzzdetectSaveResults ?? true;
+  const buzzdetectRunTarget = useMemo(() => {
+    const dirOut = saveBesideFile ? dirname(filePath) : buzzdetectTemp;
+    // No manifest: a file's results beside it mustn't lock the folder to one
+    // set of settings for every other file there.
+    return dirOut ? { dirAudio: dirname(filePath), dirOut, file: basename(filePath), writeManifest: false } : null;
+  }, [filePath, saveBesideFile, buzzdetectTemp]);
+  const showBuzzdetectResult = useCallback((path: string) => {
+    setBuzzdetectFile(path);
+    setBuzzdetectReloadNonce(n => n + 1);
+  }, []);
+  const buzzdetectResults: 'none' | 'partial' | 'complete' =
+    !buzzdetect.buzzdetectData ? 'none' : buzzdetect.buzzdetectData.partial ? 'partial' : 'complete';
+  const buzzdetectRun = useBuzzdetectRun({
+    settings: singleFileSettings.buzzdetectAnalysis,
+    target: buzzdetectRunTarget,
+    targetProblem: singleFileWindow.buzzdetectPreparing,
+    trackPath: filePath,
+    autoAnalyze: false,
+    hasResults: buzzdetectResults === 'complete',
+    onResultsGrew: showBuzzdetectResult,
+    onFinished: showBuzzdetectResult,
+    addLog,
+  });
+  const [buzzdetectChoiceOpen, setBuzzdetectChoiceOpen] = useState(false);
+  // buzzdetect skips a file whose finished results are already in the output
+  // folder, so a new analysis there has to clear them first. Ask before that.
+  const [replaceResults, setReplaceResults] = useState<{ kind: 'complete' | 'partial' } | null>(null);
+  const startAnalysis = useCallback(async () => {
+    setBuzzdetectChoiceOpen(false);
+    if (buzzdetectRunTarget) {
+      const paths = runResultPaths(buzzdetectRunTarget);
+      if (await checkFileExists(paths.complete).catch(() => false)) {
+        setReplaceResults({ kind: 'complete' });
+        return;
+      }
+      // An unfinished file is resumed, which only works for the same classes.
+      if (await checkFileExists(paths.partial).catch(() => false)) {
+        const classes = buzzdetectRun.classesOut;
+        const same = await readBuzzdetectFile(paths.partial, false)
+          .then(d => !classes || partialMatchesClasses(d.neurons, classes))
+          .catch(() => false);
+        if (!same) {
+          setReplaceResults({ kind: 'partial' });
+          return;
+        }
+      }
+    }
+    setBuzzdetectEnabled(true);
+    buzzdetectRun.analyze();
+  }, [buzzdetectRun, buzzdetectRunTarget, setBuzzdetectEnabled]);
+  const handleAnalyzeBuzzdetect = startAnalysis;
+  const confirmReplaceResults = useCallback(async () => {
+    setReplaceResults(null);
+    if (!buzzdetectRunTarget) return;
+    const paths = runResultPaths(buzzdetectRunTarget);
+    // Unload first: the panel re-reads its file, and would hit the deleted one.
+    setBuzzdetectFile(null);
+    setBuzzdetectSubsetEnabled(false);
+    await new Promise(r => setTimeout(r, 0));
+    try {
+      // The partial file goes too: it may be from other settings, and a run
+      // would resume it.
+      await removeFile(paths.complete);
+      await removeFile(paths.partial);
+    } catch (err) {
+      addLog(`Could not remove the old buzzdetect results: ${err}`, 'error');
+      return;
+    }
+    setBuzzdetectEnabled(true);
+    buzzdetectRun.analyze();
+  }, [buzzdetectRunTarget, buzzdetectRun, setBuzzdetectEnabled, setBuzzdetectSubsetEnabled, addLog]);
+
   // Pick a CSV and load it. Every import opens the panel, including a replace:
   // an import that leaves nothing visible reads as a failure.
   const handleImportBuzzdetect = useCallback(async () => {
+    setBuzzdetectChoiceOpen(false);
     const path = await openFileDialog(buzzdetectFile ?? filePath, [
       { name: singleFileWindow.importBuzzdetectFilter, extensions: ['csv'] },
     ]);
@@ -163,20 +248,31 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
     setBuzzdetectSubsetEnabled(false);
   }, [setBuzzdetectSubsetEnabled]);
 
-  // Reopen the CSV this file was last viewed with — unless one was picked by
-  // hand while the lookup was out.
+  // Reopen the CSV this file was last viewed with, or else find one where an
+  // analysis would have put it: beside the file, or in its temporary folder,
+  // finished before partial. Unless one was picked by hand meanwhile.
   useEffect(() => {
+    if (!buzzdetectTemp) return;
     let cancelled = false;
-    loadRememberedBuzzdetectFile()
-      .then(path => {
-        if (cancelled || !path) return;
-        setBuzzdetectFile(cur => cur ?? path);
-        setBuzzdetectEnabled(true);
-      })
-      .catch(() => {});
+    const found = async () => {
+      const remembered = await loadRememberedBuzzdetectFile().catch(() => null);
+      if (remembered) return remembered;
+      const file = basename(filePath);
+      const beside = runResultPaths({ dirAudio: dirname(filePath), dirOut: dirname(filePath), file });
+      const temp = runResultPaths({ dirAudio: dirname(filePath), dirOut: buzzdetectTemp, file });
+      for (const path of [beside.complete, temp.complete, beside.partial, temp.partial]) {
+        if (await checkFileExists(path).catch(() => false)) return path;
+      }
+      return null;
+    };
+    found().then(path => {
+      if (cancelled || !path) return;
+      setBuzzdetectFile(cur => cur ?? path);
+      setBuzzdetectEnabled(true);
+    });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [buzzdetectTemp]);
   // Remember every change after the first render's null, including a removal
   // or a failed load (which clears the file).
   const buzzdetectFileMountedRef = useRef(false);
@@ -230,7 +326,7 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
   const viewportStoreRef = useRef(createViewportStore());
 
   const {
-    frameSourceRef, frameSourceVersion, frameSourceDecodeError,
+    frameSourceRef, frameSourceVersion, frameSourceDecodeError, frameSourceUnavailable,
     videoPrefetchEndRef, videoPrefetchBusyRef, preZoomExtentRef, prerollVideo,
   } = useVideoFrameSource({
     // Effective, not preferred: a subset closes the frame source outright.
@@ -249,13 +345,13 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
     isAudioTrack, isAudioTrackRef, videoMode: effectiveVideoMode, videoModeRef: effectiveVideoModeRef,
     videoSrc, videoSrcRef, duration: displayDuration, durationRef: displayDurationRef,
     selection, selectionRef, frameSourceRef, videoPrefetchEndRef, videoPrefetchBusyRef,
-    prerollVideo, timelineRef, spectrogramRef, examplePlayer, addLog,
+    prerollVideo, frameSourceVersion, timelineRef, spectrogramRef, examplePlayer, addLog,
   });
   const {
     isPlaying, isBuffering,
     playheadLocked,
     timeDisplayUnit, fallbackTimeDisplayUnit,
-    engineRef, currentTimeRef, currentTimeStoreRef,
+    engineRef, videoEngineRef, currentTimeRef, currentTimeStoreRef,
     togglePlay, seek, clearSelectionEnd, bindSelectionEnd, getMediaTime, attachVideoElement,
   } = transport;
   const getFrameTime = useSourceFrameTime(timelineRef, getMediaTime);
@@ -280,11 +376,10 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
   const filter = useBandPassFilter({
     project: bandPassProjectRef.current,
     engineRef,
+    videoEngineRef,
     activationStack,
     prevProjectIdRef,
     updateProjectPreferences: async () => undefined,
-    isAudioTrack,
-    videoMode: effectiveVideoMode,
   });
   const {
     filterToolActive, setFilterToolActive, bandPassFilter, setBandPassFilter,
@@ -435,7 +530,7 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
               file in, so it's picked by hand. Once loaded the same button replaces it. */}
           <div className="flex items-center flex-none min-w-0">
             <button
-              onClick={handleImportBuzzdetect}
+              onClick={() => setBuzzdetectChoiceOpen(true)}
               className={`flex items-center gap-1.5 px-2 py-1.5 rounded transition-colors min-w-0 ${buzzdetectFile ? 'bg-slate-700 text-[#e65161]' : 'text-slate-400 hover:bg-slate-700 hover:text-white'}`}
               data-tooltip={buzzdetectFile ? tooltips.replaceBuzzdetect : tooltips.importBuzzdetect}
             >
@@ -486,6 +581,29 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
         <ProjectSettingsModal initialTab="singleFile" onClose={() => setShowAppSettings(false)} />
       )}
 
+      {buzzdetectChoiceOpen && (
+        <BuzzdetectChoiceDialog
+          problem={buzzdetectRun.needsSettings ? singleFileWindow.buzzdetectChoiceNeedsSettings : buzzdetectRun.problem}
+          running={buzzdetectRun.running}
+          onOpenExisting={handleImportBuzzdetect}
+          onAnalyze={handleAnalyzeBuzzdetect}
+          onOpenSettings={() => { setBuzzdetectChoiceOpen(false); setShowAppSettings(true); }}
+          onClose={() => setBuzzdetectChoiceOpen(false)}
+        />
+      )}
+
+      {replaceResults && (
+        <ConfirmDialog
+          title={singleFileWindow.replaceResultsTitle}
+          message={singleFileWindow.replaceResultsMessage(replaceResults.kind)}
+          onDismiss={() => setReplaceResults(null)}
+          actions={[
+            { label: singleFileWindow.buzzdetectChoiceCancel, onClick: () => setReplaceResults(null) },
+            { label: singleFileWindow.replaceResultsConfirm, onClick: confirmReplaceResults, tone: 'danger' },
+          ]}
+        />
+      )}
+
       {buzzdetectError && (
         <MessageDialog
           title={singleFileWindow.importBuzzdetectErrorTitle}
@@ -498,7 +616,7 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
       <div className="flex-1 flex min-h-0 relative overflow-hidden">
         {/* Left: the neuron palette, alone, once results are loaded. It's a stack
             of one so it takes the same collapse/sizing as AnnotationWindow's. */}
-        {buzzdetectFile !== null && (
+        {(buzzdetectFile !== null || buzzdetectRun.running) && (
           <div
             className="flex-none bg-slate-900 border-r border-slate-700 flex flex-col h-full relative"
             style={{ width: leftPanelWidth }}
@@ -541,6 +659,8 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
                 frameSource: frameSourceRef.current,
                 frameSourceVersion,
                 frameSourceDecodeError,
+                frameSourceUnavailable,
+                timelineIsIdentity: timeline.identity,
                 isAudioTrack,
                 videoSrc,
                 isProcessing,
@@ -549,7 +669,7 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
                 currentTimeStore: currentTimeStoreRef.current,
                 onDebugLog: addLog,
                 onDurationChange: setDuration,
-                videoMode,
+                videoMode: effectiveVideoMode,
                 hasSelection: selection !== null,
                 onVideoModeChange: setVideoMode,
                 onVideoElement: attachVideoElement,
@@ -636,7 +756,7 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
                 onListenExample={() => {}}
               />
           }
-          buzzdetect={buzzdetectFile !== null && buzzdetectEnabled ? {
+          buzzdetect={(buzzdetectFile !== null || buzzdetectRun.running) && buzzdetectEnabled ? {
             settingsOpen: buzzdetect.buzzdetectSettingsOpen,
             onToggleSettings: () => buzzdetect.setBuzzdetectSettingsOpen(v => !v),
             settings: <BuzzdetectSettingsBlock buzzdetect={buzzdetect} subset={subset} />,
@@ -656,6 +776,7 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
                 onSelectionChange={handleSelectionChange}
                 onBoundAnnotationChange={setBoundAnnotationId}
                 onSeek={seek}
+                analysis={<AnalyzeControls run={{ ...buzzdetectRun, analyze: startAnalysis }} results={buzzdetectResults} onOpenSettings={() => setShowAppSettings(true)} />}
               />
             ),
           } : null}
@@ -674,5 +795,40 @@ function SingleFileWindowBody({ filePath, onClose, loadRememberedBuzzdetectFile,
       <TooltipLayer />
       <HelpHighlightHost />
     </div>
+  );
+}
+
+/**
+ * What the header's buzzdetect button offers: open a results CSV, or analyze
+ * this file with the buzzdetect app (only once one is set up in Application
+ * Settings). An analysis that can't run yet says why, with a way to the
+ * settings that fix it.
+ */
+function BuzzdetectChoiceDialog({ problem, running, onOpenExisting, onAnalyze, onOpenSettings, onClose }: {
+  problem: string | null;
+  running: boolean;
+  onOpenExisting: () => void;
+  onAnalyze: () => void;
+  onOpenSettings: () => void;
+  onClose: () => void;
+}) {
+  const engine = useBuzzdetectEngine();
+  const canOffer = !!engine.appPath && !engine.error;
+  return (
+    <ConfirmDialog
+      title={singleFileWindow.buzzdetectChoiceTitle}
+      message={canOffer ? (running ? singleFileWindow.buzzdetectChoiceRunning : problem ?? singleFileWindow.buzzdetectChoiceMessage)
+        : singleFileWindow.buzzdetectChoiceNoApp}
+      onDismiss={onClose}
+      actions={[
+        { label: singleFileWindow.buzzdetectChoiceCancel, onClick: onClose },
+        ...(canOffer && problem ? [{ label: singleFileWindow.buzzdetectChoiceSettings, onClick: onOpenSettings }] : []),
+        { label: singleFileWindow.buzzdetectChoiceOpen, onClick: onOpenExisting },
+        ...(canOffer ? [{
+          label: singleFileWindow.buzzdetectChoiceAnalyze, onClick: onAnalyze, tone: 'primary' as const,
+          disabled: !!problem || running,
+        }] : []),
+      ]}
+    />
   );
 }

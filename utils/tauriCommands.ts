@@ -300,6 +300,13 @@ export const takePendingOpenFile = (): Promise<string | null> =>
 export const toAssetUrl = (absolutePath: string): string =>
   convertFileSrc(absolutePath);
 
+/** URL serving a media file over the `media://` scheme (see
+ * `src-tauri/src/commands/media_protocol.rs`): byte ranges read on a background
+ * thread, so a slow drive never stalls the main thread the way `asset://` does.
+ * Used for the <video> element (macOS/Windows). */
+export const toMediaUrl = (absolutePath: string): string =>
+  convertFileSrc(absolutePath, 'media');
+
 /** Random access to a video file's bytes, for VideoFrameSource: it reads the
  *  sample table, then only the bytes of frames it decodes — never the whole
  *  file (see `read_video_range` in commands/filesystem.rs). */
@@ -675,6 +682,10 @@ export const buzzdetectEngineInfo = (appPath: string): Promise<{
 /** buzzdetect's usual install location on this platform, if it's there. */
 export const buzzdetectDefaultAppPath = (): Promise<string | null> =>
   invoke('buzzdetect_default_app_path');
+
+/** A temporary results folder for analyzing `path` without saving beside it. */
+export const buzzdetectTempDir = (path: string): Promise<string> =>
+  invoke('buzzdetect_temp_dir', { path });
 
 /** What a run reports: the engine's progress events, its other output, and
  * finally its exit. */

@@ -7,7 +7,7 @@
 // load and diff it back into folder operations on change. Hotkeys are
 // project-level (settings.toolHotkeys), not stored in the folders.
 
-import { AnnotationTool } from '../types';
+import { Annotation, AnnotationTool } from '../types';
 import type { FolderTool } from './tauriCommands';
 
 export const ANNOTATION_TOOLS_RELATIVE_DIR = './.seenote/annotation-tools';
@@ -40,6 +40,23 @@ export const resolveLabelColor = (
 ): string => {
   const matchingTool = tools.find(t => t.key !== '0' && t.text.toLowerCase() === text.toLowerCase());
   return matchingTool ? matchingTool.color : customColor;
+};
+
+/**
+ * `annotations` with a typed label given to every annotation in `ids`. Text that
+ * matches a defined tool (ignoring case) adopts that tool's spelling and color;
+ * anything else is a Custom label.
+ */
+export const relabelAnnotations = (
+  annotations: readonly Annotation[],
+  ids: ReadonlySet<string>,
+  typed: string,
+  tools: Pick<AnnotationTool, 'key' | 'text' | 'color'>[],
+): Annotation[] => {
+  const matchingTool = tools.find(t => t.key !== '0' && t.text.toLowerCase() === typed.toLowerCase());
+  const text = matchingTool ? matchingTool.text : typed;
+  const color = resolveLabelColor(typed, tools, tools.find(t => t.key === '0')?.color ?? '#ffffff');
+  return annotations.map(a => (ids.has(a.id) ? { ...a, text, color } : a));
 };
 
 export interface ToolMatch {

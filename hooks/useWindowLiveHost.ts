@@ -4,7 +4,6 @@ import type { DebugLog } from '../components/DebugConsole';
 import type { SpectrogramHandle } from '../components/Spectrogram';
 import { speedRangeFor } from '../components/Toolbar';
 import { useLiveHost, type LiveHandlers, type LiveSnapshot } from '../utils/liveBridge';
-import { isFilterAvailable } from '../utils/videoPlaybackMode';
 import { displayOfNearestKept, projectIntervalToDisplay } from '../utils/subsetTimeline';
 import type { usePlaybackTransport } from './usePlaybackTransport';
 import type { BandPassFilterApi } from './useBandPassFilter';
@@ -95,7 +94,6 @@ export function useWindowLiveHost({
       selection: selection && subset.selectionToSource(selection),
       playheadLocked: t.playheadLocked,
       filterToolActive: f.filterToolActive,
-      filterUnavailable: !isFilterAvailable(isAudioTrack, videoMode),
       filterEnabled: f.bandPassFilter !== null,
       filterStrength: f.filterStrength,
       bandPassFilter: f.bandPassFilter,

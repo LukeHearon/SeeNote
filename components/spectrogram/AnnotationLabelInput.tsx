@@ -1,7 +1,7 @@
 import React from 'react';
 import { Annotation, AnnotationTool } from '../../types';
-import { updateAnnotation, ANNOTATION_BOX_HEIGHT } from '../../utils/helpers';
-import { resolveLabelColor } from '../../utils/annotationTools';
+import { ANNOTATION_BOX_HEIGHT } from '../../utils/helpers';
+import { relabelAnnotations } from '../../utils/annotationTools';
 import { useToolNameMatches } from '../../hooks/useToolNameMatches';
 import ToolMatchDropdown from '../ToolMatchDropdown';
 
@@ -10,11 +10,14 @@ import ToolMatchDropdown from '../ToolMatchDropdown';
 // dropdown as the Add-tool field: ArrowDown/ArrowUp highlight a row and Enter
 // picks it; with nothing highlighted Enter commits the typed text as-is.
 export default function AnnotationLabelInput({
-  annotation, annotations, annotationTools, isSelected, labelStyle, inputRefs, dropdownRef,
+  annotation, groupIds, annotations, annotationTools, isSelected, labelStyle, inputRefs, dropdownRef,
   pendingAnnotationsRef, onAnnotationsChange, onAnnotationsCommit, onSelectAnnotation,
   setEditingInputId, deleteAnnotation, placeholder,
 }: {
   annotation: Annotation;
+  // Set when this annotation is part of a multi-selection: what is typed here
+  // names every one of them.
+  groupIds?: readonly string[];
   annotations: Annotation[];
   annotationTools: AnnotationTool[];
   isSelected: boolean;
@@ -38,22 +41,15 @@ export default function AnnotationLabelInput({
     useToolNameMatches(annotationTools, annotation.text, true);
   const open = matches.length > 0;
 
-  // Typing a label that matches a defined tool adopts that tool's canonical
-  // text + color; anything else is a Custom label.
   const applyText = (newText: string) => {
-    const next = updateAnnotation(annotations, annotation.id, a => {
-      const matchingTool = annotationTools.find(t => t.key !== '0' && t.text.toLowerCase() === newText.toLowerCase());
-      const customColor = annotationTools.find(t => t.key === '0')?.color ?? '#ffffff';
-      return {
-        ...a,
-        text: matchingTool ? matchingTool.text : newText,
-        color: resolveLabelColor(newText, annotationTools, customColor),
-      };
-    });
+    const next = relabelAnnotations(annotations, new Set(groupIds ?? [annotation.id]), newText, annotationTools);
     pendingAnnotationsRef.current = next;
     onAnnotationsChange(next);
     return next;
   };
+
+  // Selecting the edited annotation would collapse a multi-selection.
+  const keepSelected = () => { if (!groupIds) onSelectAnnotation(annotation.id); };
 
   const pickMatch = (toolIndex: number) => {
     const next = applyText(annotationTools[toolIndex].text);
@@ -62,7 +58,7 @@ export default function AnnotationLabelInput({
     // Keep the annotation selected after committing: the label brightens and
     // Mod+B can bind the freshly typed label straight away, without a round trip
     // through clicking the label to reselect it.
-    onSelectAnnotation(annotation.id);
+    keepSelected();
     inputRefs.current[annotation.id]?.blur();
   };
 
@@ -82,7 +78,7 @@ export default function AnnotationLabelInput({
               pickMatch(matches[activeIndex].toolIndex);
               return;
             }
-            onSelectAnnotation(annotation.id);
+            keepSelected();
             (e.target as HTMLInputElement).blur();
           }
           if (e.key === 'Escape') {

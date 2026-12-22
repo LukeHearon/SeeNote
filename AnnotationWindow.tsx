@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import Spectrogram, { SpectrogramHandle } from './components/Spectrogram';
 import FileTree from './components/FileTree';
-import ProjectSettingsModal from './components/ProjectSettingsModal';
+import ProjectSettingsModal, { type SettingsTab } from './components/ProjectSettingsModal';
 import { HelpHighlightHost } from './components/HelpHighlightHost';
 import { Annotation, LoadedAnnotations, SpectrogramSettings, Project, ProjectSettings, ProjectPreferences, Selection, VideoMode } from './types';
 import { DEFAULT_ZOOM_SEC, DEFAULT_SPECTROGRAM_SETTINGS, DEFAULT_UI_SETTINGS, DEFAULT_LEFT_PANEL_WIDTH, DEFAULT_FIND_PANEL_WIDTH, DEFAULT_SPLIT_RATIO, SIDEBAR_SECTION_FILES, SIDEBAR_SECTION_LABELS, SIDEBAR_SECTION_NEURONS, sidebarSectionsFromUiSettings, isSupportedMediaFile, isVideoFile, migrateVideoMode } from './constants';
@@ -39,7 +39,6 @@ import { useAnnotationTools } from './hooks/useAnnotationTools';
 import { useImportAnnotations } from './hooks/useImportAnnotations';
 import { useFileNavigation } from './hooks/useFileNavigation';
 import { useVideoFrameSource } from './hooks/useVideoFrameSource';
-import { canUseFrameSource } from './utils/VideoFrameSource';
 import { usePlaybackTransport } from './hooks/usePlaybackTransport';
 import { useArrowKeys } from './hooks/useArrowKeys';
 import { useShiftSweep } from './hooks/useShiftSweep';
@@ -52,6 +51,7 @@ import { MultiTierSpectrogramCache, swapChunkCache } from './MultiTierSpectrogra
 import { revealInFileManager } from './utils/projectCommands';
 import TooltipLayer from './components/TooltipLayer';
 import DebugConsole from './components/DebugConsole';
+import { useDebugLog } from './hooks/useDebugLog';
 import AnnotationToolsPanel from './components/AnnotationToolsPanel';
 import SidebarStack from './components/SidebarStack';
 import CollapsedToolsRail from './components/CollapsedToolsRail';
@@ -112,6 +112,8 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
 
   // Project settings modal
   const [showProjectSettings, setShowProjectSettings] = useState(false);
+  // Which tab the settings open at; the buzzdetect panel opens its own.
+  const [projectSettingsTab, setProjectSettingsTab] = useState<SettingsTab | undefined>(undefined);
   const [showToolSettings, setShowToolSettings] = useState(false);
   // Add-tool entry in the Labels palette: when the typed name matches no tool,
   // this holds it and opens the create modal, pre-targeted at the next free
@@ -235,7 +237,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
 
   const [showSettings, setShowSettings] = useState(false);
   const [showDebug, setShowDebug] = useState(false);
-  const [debugLogs, setDebugLogs] = useState<{time: string, msg: string, type: 'info'|'error'}[]>([]);
+  const { debugLogs, addLog, clearLogs } = useDebugLog();
 
   const [zoomSec, setZoomSec] = useState(project.preferences.uiSettings?.zoomSec ?? DEFAULT_UI_SETTINGS.zoomSec);
   // Visible-window width in seconds, for the arrow-key ±10%-of-window scrub
@@ -284,12 +286,6 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
   // Bumped by "Refresh annotations" to make the open track re-read its labels.
   const [annotationReloadNonce, setAnnotationReloadNonce] = useState(0);
 
-  // Memoized so children whose effects depend on it (e.g. CanvasVideoPlayer's
-  // rAF loop) don't tear down on every parent re-render.
-  const addLog = useCallback((msg: string, type: 'info'|'error' = 'info') => {
-      const time = new Date().toLocaleTimeString();
-      setDebugLogs(prev => [...prev, { time, msg, type }]);
-  }, []);
 
   // Logged separately from the load-time "Video mode: X" line so the debug
   // console shows exactly when the user (vs. a project load/migration) changed it.
@@ -365,8 +361,20 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
   }, [addBuzzdetectResult, reloadBuzzdetectResults]);
   const buzzdetectResults: 'none' | 'partial' | 'complete' =
     !buzzdetect.buzzdetectData ? 'none' : buzzdetect.buzzdetectData.partial ? 'partial' : 'complete';
+  // The open track, by its path under the media root, into the Results Directory.
+  const buzzdetectRunTarget = useMemo(() => {
+    const dirOut = project.buzzdetectDirectoryAbs;
+    const root = project.mediaDirectoryAbs;
+    if (!dirOut || !trackPath || !isInsideDir(root, trackPath)) return null;
+    return { dirAudio: root, dirOut, file: trackPath.substring(root.replace(/[/\\]+$/, '').length + 1) };
+  }, [project.buzzdetectDirectoryAbs, project.mediaDirectoryAbs, trackPath]);
   const buzzdetectRun = useBuzzdetectRun({
-    project,
+    settings: project.settings.buzzdetectAnalysis,
+    target: buzzdetectRunTarget,
+    targetProblem: project.buzzdetectDirectoryAbs
+      ? annotationWindow.buzzdetectOpenTrack
+      : annotationWindow.buzzdetectNoResultsDir,
+    autoAnalyze: project.preferences.buzzdetectAutoAnalyze ?? false,
     trackPath,
     hasResults: !!trackPath && buzzdetectTracks.has(trackPath) && buzzdetectResults !== 'partial',
     onResultsGrew: reloadBuzzdetectResults,
@@ -386,7 +394,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
   // ── Subset mode ─────────────────────────────────────────────────────────────
   // The timeline the palette's subset cuts, and everything read off it. Identity
   // (the whole file) whenever the subset is off. See hooks/useSubsetTimeline.ts.
-  const subset = useSubsetTimeline(buzzdetect, duration, videoMode, !!trackPath && !isAudioTrack && canUseFrameSource(trackPath));
+  const subset = useSubsetTimeline(buzzdetect, duration, videoMode);
   const {
     timeline, displayDuration,
     subsetGrainSec, subsetSourceRanges,
@@ -486,6 +494,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
     frameSourceVersion,
     setFrameSourceVersion,
     frameSourceDecodeError,
+    frameSourceUnavailable,
     prerollVideo,
   } = useVideoFrameSource({
     trackPath,
@@ -524,6 +533,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
     videoPrefetchEndRef,
     videoPrefetchBusyRef,
     prerollVideo,
+    frameSourceVersion,
     // The frame source, unlike the transport, works in SOURCE time — it decodes
     // by position in the file — so the transport needs the map to convert every
     // playhead it hands over.
@@ -698,9 +708,12 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
     setSelection(null);
     activationStack.remove('selection');
     setBoundAnnotationId(null);
-    setDebugLogs([]);
+    clearLogs();
     setTrackPath(absolutePath);
-    // Reset playhead to beginning of track
+    // Reset playhead to beginning of track. Stop the outgoing playback first, or
+    // its next time update (during the awaits below) moves the playhead back.
+    engineRef.current?.pause();
+    videoEngineRef.current?.pause();
     currentTimeRef.current = 0;
     currentTimeStoreRef.current.set(0);
     // Reset undo/redo history for new track
@@ -928,11 +941,10 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
   const filter = useBandPassFilter({
     project,
     engineRef,
+    videoEngineRef,
     activationStack,
     prevProjectIdRef,
     updateProjectPreferences,
-    isAudioTrack,
-    videoMode: effectiveVideoMode,
     enabled: libraryToolIndex === null,
   });
   const {
@@ -1007,6 +1019,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
     trackPathRef,
     loadedAnnotationsRef,
     ioGate,
+    setAnnotatedFiles,
     addLog,
   });
   useEffect(() => { flushPendingAutosaveRef.current = flushPendingAutosave; }, [flushPendingAutosave]);
@@ -1502,7 +1515,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
         nameGradientColors={project.settings.nameGradientColors}
         onClose={onClose}
         onRefreshAll={handleRefreshAll}
-        onOpenProjectSettings={() => setShowProjectSettings(true)}
+        onOpenProjectSettings={() => { setProjectSettingsTab(undefined); setShowProjectSettings(true); }}
         onOpenDebug={() => setShowDebug(true)}
         sync={project.settings.gitSync
           ? { remoteUrl: project.settings.gitSync.remoteUrl, syncing, hasLocalChanges, hasRemoteChanges, onSync: handleSync }
@@ -1705,6 +1718,8 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
               frameSource: frameSourceRef.current,
               frameSourceVersion,
               frameSourceDecodeError,
+              frameSourceUnavailable,
+              timelineIsIdentity: timeline.identity,
               isAudioTrack,
               videoSrc,
               isProcessing,
@@ -1713,7 +1728,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
               currentTimeStore: currentTimeStoreRef.current,
               onDebugLog: addLog,
               onDurationChange: setDuration,
-              videoMode,
+              videoMode: effectiveVideoMode,
               hasSelection: selection !== null,
               onVideoModeChange: handleVideoModeChange,
               onVideoElement: attachVideoElement,
@@ -1845,7 +1860,11 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
                  onSelectionChange={handleSelectionChange}
                  onBoundAnnotationChange={setBoundAnnotationId}
                  onSeek={seek}
-                 analysis={<AnalyzeControls run={buzzdetectRun} results={buzzdetectResults} />}
+                 analysis={<AnalyzeControls
+                   run={buzzdetectRun}
+                   results={buzzdetectResults}
+                   onOpenSettings={() => { setProjectSettingsTab('buzzdetect'); setShowProjectSettings(true); }}
+                 />}
                />
             ),
           } : null}
@@ -1886,6 +1905,7 @@ export default function AnnotationWindow({ project, onClose, updateProjectSettin
       {showProjectSettings && (
         <ProjectSettingsModal
           project={project}
+          initialTab={projectSettingsTab}
           onSave={handleProjectSettingsSaved}
           onClose={() => setShowProjectSettings(false)}
         />

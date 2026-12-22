@@ -19,6 +19,7 @@ Quick reference for agents. One phrase per file.
 - `components/ReleaseNotesModal.tsx` — launch-screen "View changes" modal; fetches the live GitHub release body and renders it via `utils/releaseNotes.ts`
 - `components/MessageDialog.tsx` — modal with a title, message and one dismiss button (import errors)
 - `components/DebugConsole.tsx` — collapsible overlay listing debug logs (video/decode diagnostics) with copy-all
+- `hooks/useDebugLog.ts` — the debug log both windows keep: buffered, flushed to state at most once a second, capped
 - `components/BuzzdetectPanel.tsx` — line graph of buzzdetect activations docked below the spectrogram; shares its time→pixel transform
 - `components/NeuronPalette.tsx` — sidebar list of every neuron (color dot toggles plotting; unplotted ones sort to the bottom) and the graph-wide settings (series, bin width, Y range, subset buffer + readout)
 - `components/DirectoryField.tsx` — shared directory picker (label/input/browse/resolve/portability/existence) used by both project modals
@@ -42,6 +43,8 @@ Quick reference for agents. One phrase per file.
 - `components/buzzdetect/BuzzdetectViews.tsx` — neuron palette and activations panel wired to useBuzzdetect + useSubsetTimeline; used by both windows
 - `components/buzzdetect/stripPainter.ts` — canvas painter for the buzzdetect panel's strip
 - `components/buzzdetect/AnalyzeControls.tsx` — the panel's Analyze this file button, Auto-analyze checkbox and run progress bar
+- `components/buzzdetect/BuzzdetectAnalysisFields.tsx` — the Analysis settings block (model, classes, gain, GPU, precision, priority); shared by the project's buzzdetect tab and the Single File settings
+- `components/buzzdetect/BuzzdetectAppField.tsx` — the buzzdetect app path, in Application Settings
 - `components/BuzzdetectSettingsFields.tsx` — the buzzdetect settings tab (results directory, and the Analysis settings block locked to the folder's manifest); used by Project Settings and Create Project
 - `components/spectrogram/canvasPainters.ts` / `overlayPainter.ts` — spectrogram gutter/ticks/joins and overlay drawing, shared with ExampleSpectrogram
 - `components/ConfirmDialog.tsx` — titled dialog with a message and a row of actions; MessageDialog and the delete/import/relink prompts build on it
@@ -82,8 +85,10 @@ Quick reference for agents. One phrase per file.
 - `components/CanvasVideoPlayer.tsx` — frame-accurate canvas renderer driven by VideoFrameSource (Accurate / Mixed-with-selection); draws the cached frame ≤ current media time
 - `utils/VideoElementEngine.ts` — playback transport backed by a `<video>` element playing its own audio (Fast mode); mirrors the AudioEngine interface
 - `utils/VideoFrameSource.ts` — frame-accurate decoder (WebCodecs) and frame cache for the canvas path; reads only the sample table up front, then each decode's frame bytes on demand
+- `utils/videoFrameRenderer.ts` — puts a VideoFrame on a canvas (main view and minimap); measures once and uses WebGL (raw NV12/I420 planes, shader conversion) where 2D drawImage converts in software, as on WebKitGTK
+- `utils/decoderWarmup.ts` (+ `decoderWarmup.worker.ts`) — touches WebCodecs from a worker at window mount, so the first video open doesn't freeze the main thread loading GStreamer (~1.6 s on Linux)
 - `utils/mp4Boxes.ts` — byte-level MP4 helpers for that: top-level box scan (find `moov` without loading the file), read batching, segment merging
-- `utils/videoZoom.ts` — zoom math: marquee → viewport transform, pan clamping
+- `utils/videoZoom.ts` — zoom math: where the picture sits in the pane, marquee → viewport, pan clamping
 
 ## Audio / spectrogram
 - `components/Spectrogram.tsx` — thin spectrogram orchestrator; delegates tile rendering to useChunkRenderer, pointer/selection logic to useSpectrogramInteraction, and overlays to the spectrogram/ leaf components
@@ -128,6 +133,8 @@ Quick reference for agents. One phrase per file.
 - `src-tauri/src/commands/archive.rs` — extracts .zip/.tar/.tar.gz archives for "Open Project > From Archive", resolving the same extraction-target path the frontend previews
 - `src-tauri/src/commands/projects.rs` — project CRUD and annotation read/write
 - `src-tauri/src/commands/audio.rs` — spectrogram decode and PCM range commands
+- `src-tauri/src/commands/media_protocol.rs` — the `media://` scheme: serves byte ranges of media files from a background thread (asset:// reads on the main thread)
+- `src-tauri/src/commands/video_server.rs` — Linux-only loopback HTTP server for the `<video>` element
 - `src-tauri/src/commands/buzzdetect.rs` — parses `{ident}_buzzdetect.csv` activations, or one CSV picked by path (`read_buzzdetect_file`); CSV only, bin width inferred, frame length from the folder's manifest
 - `src-tauri/src/commands/buzzdetect_engine.rs` — finds a buzzdetect install's engine (app bundle, install folder or repo clone), lists its models, and starts/stops a one-file run (`--only`), streaming its progress
 - `src-tauri/src/commands/shared.rs` — cross-module helpers: audio/video extension tables, `atomic_write`, recursive `walk_files`
@@ -199,13 +206,13 @@ Quick reference for agents. One phrase per file.
 - `utils/projectForm.ts` — project form values ↔ ProjectSettings, plus required-field checks
 - `utils/appSettings.ts` — resolving app-wide settings against legacy per-project values; single-file settings merge
 - `utils/fileTreeBuild.ts` — builds FileTree's folder tree from flat path lists
-- `utils/windowRegistry.ts` — the windows the UI is drawn into (main + popouts); `addWindowListener` attaches a global listener to all of them. Use it, not `window.addEventListener`, for anything that must hear a popped-out panel (hotkeys, drags, click-outside)
+- `utils/windowRegistry.ts` — the windows the UI is drawn into (main + popouts); `addWindowListener` attaches a global listener to all of them. Use it, not `window.addEventListener`, for anything that must hear a popped-out panel (hotkeys, drags, click-outside); `requestFrame` is the matching `requestAnimationFrame`, for drawing that must continue while the main window is covered
 - `utils/dragSession.ts` — window-level mousemove/mouseup drag session with cancel
 - `utils/frameRequest.ts` — coalesces many calls into one animation frame
 - `utils/memoWithHandlers.ts` — `React.memo` that ignores new identities of `on*`/`set*` function props; use it for panels whose parent passes inline callbacks
 - `utils/binarySearch.ts` — first index satisfying a monotonic predicate
 - `utils/dirDialogs.ts` — directory picker that opens near an existing path
-- `utils/videoUrl.ts` — the URL a `<video>` element plays a file from (asset:// on macOS/Windows, local HTTP loopback on Linux)
+- `utils/videoUrl.ts` — the URL a `<video>` element plays a file from (`media://` on macOS/Windows, local HTTP loopback on Linux)
 - `utils/spectrogramPixels.ts` — spectrogram colormap LUT and chunk drawing
 - `utils/previewLayer.ts` — the stacking layer an annotation being drawn would land on
 - `utils/audio/playbackClock.ts` — effective playback rate under time-stretch

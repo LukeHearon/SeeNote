@@ -8,7 +8,7 @@ import type { Timeline } from '../utils/subsetTimeline';
 import { annotationsInBox, type MarqueeBox } from '../utils/multiAnnotationEdit';
 import type { AnnotationWithLayer } from '../types';
 import type { CurrentTimeStore } from '../utils/currentTimeStore';
-import { addWindowListener, forEachWindow } from '../utils/windowRegistry';
+import { addWindowListener, forEachWindow, requestFrame } from '../utils/windowRegistry';
 import { MIN_ANNOTATION_SEC, deltaRange, clampSharedDelta, shiftAnnotations } from '../utils/multiAnnotationEdit';
 
 // Lowest cutoff the band-pass filter graph will honour (see BandPassFilterGraph).
@@ -225,7 +225,7 @@ export function useSpectrogramInteraction({
   // Set to true at drag/resize initiation when the playhead is within 0.5s of
   // the annotation start, so the playhead follows the start for the whole gesture.
   const playheadFollowsAnnotationStartRef = useRef(false);
-  const autoPanRafRef = useRef<number | null>(null);
+  const autoPanRafRef = useRef<(() => void) | null>(null);
   // Wall-clock (ms) when the pointer first crossed the viewport edge during the current
   // drag. Drives time-based auto-pan acceleration so a fully-zoomed view — where the cursor
   // can only sit barely outside the extent — still ramps up instead of crawling. Reset to
@@ -621,13 +621,13 @@ export function useSpectrogramInteraction({
           autoPanAccelStartRef.current = null;
         }
       }
-      autoPanRafRef.current = requestAnimationFrame(tick);
+      autoPanRafRef.current = requestFrame(tick);
     };
 
     autoPanAccelStartRef.current = null;
-    autoPanRafRef.current = requestAnimationFrame(tick);
+    autoPanRafRef.current = requestFrame(tick);
     return () => {
-      if (autoPanRafRef.current) { cancelAnimationFrame(autoPanRafRef.current); autoPanRafRef.current = null; }
+      if (autoPanRafRef.current) { autoPanRafRef.current(); autoPanRafRef.current = null; }
     };
   }, [isAnyDragActive, processDragAtClientX]);
 

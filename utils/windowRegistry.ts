@@ -60,3 +60,21 @@ export function windowOf(e: Event): Window {
   const node = e.target as Node | null;
   return node?.ownerDocument?.defaultView ?? window;
 }
+
+/**
+ * `requestAnimationFrame` for drawing that may be on screen in any window.
+ * WebKit stops a window's frames while it is covered or minimized, so a frame
+ * asked of the main window alone never comes when only a popout is visible.
+ * Asks every open window and runs `fn` once, on whichever answers first.
+ * Returns the cancel function.
+ */
+export function requestFrame(fn: FrameRequestCallback): () => void {
+  const targets: Array<Window | typeof globalThis> = windows.size > 0 ? [...windows] : [globalThis];
+  const pending: Array<() => void> = [];
+  const cancel = () => pending.splice(0).forEach(c => c());
+  for (const w of targets) {
+    const id = w.requestAnimationFrame(time => { cancel(); fn(time); });
+    pending.push(() => w.cancelAnimationFrame(id));
+  }
+  return cancel;
+}

@@ -130,6 +130,11 @@ export class BandPassFilterGraph {
     return { input: this._filterIn, output: this._filterOut };
   }
 
+  /** The graph's input node, or null before build(). */
+  input(): AudioNode | null {
+    return this._filterIn;
+  }
+
   teardown(): void {
     // A rebuilt graph has a fresh dry DelayNode, so its delay must be re-measured.
     this._clearDelayTimer();

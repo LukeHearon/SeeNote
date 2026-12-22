@@ -7,6 +7,7 @@ import {
   ZOOM_STEP,
   clampViewport,
   computeContentRect,
+  computeFit,
   isZoomed,
   panToFraction,
   regionNorm,
@@ -15,7 +16,7 @@ import {
   type Rect,
   type Viewport,
 } from '../utils/videoZoom';
-import { addWindowListener } from '../utils/windowRegistry';
+import { addWindowListener, requestFrame } from '../utils/windowRegistry';
 
 interface VideoZoomLayerProps {
   viewport: Viewport;
@@ -25,9 +26,9 @@ interface VideoZoomLayerProps {
   frameH: number;
   toolActive: boolean;
   onToolActiveChange: (active: boolean) => void;
-  /** Draws the whole current frame fitted into a w×h context for the
-   *  minimap. Absent → minimap shows a plain placeholder. */
-  drawThumbnail?: (ctx: CanvasRenderingContext2D, w: number, h: number) => void;
+  /** Draws the whole current frame letterboxed onto the minimap canvas (sized
+   *  before each call). Absent → minimap shows a plain placeholder. */
+  drawThumbnail?: (canvas: HTMLCanvasElement) => void;
   onToggleZoomState?: () => void;
   /** Display-only brightness/contrast, as CSS filter percentages (100 = neutral). */
   brightness: number;
@@ -81,15 +82,21 @@ export default function VideoZoomLayer({
     return addWindowListener('pointerdown', handler);
   }, [expandedAdjust]);
 
-  // Track container height to detect minimap/button overlap.
-  const [containerH, setContainerH] = useState(0);
+  // Pane size: how far the picture can grow before it is cropped, and whether
+  // the minimap would overlap the buttons.
+  const [box, setBox] = useState({ w: 0, h: 0 });
   useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setContainerH(el.getBoundingClientRect().height));
+    const ro = new ResizeObserver(() => {
+      const r = el.getBoundingClientRect();
+      setBox({ w: r.width, h: r.height });
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  const containerH = box.h;
+  const fit = computeFit(box.w, box.h, frameW, frameH);
 
   // Shift+Z toggles the marquee-zoom drawing tool (plain Z toggles zoom state
   // in VideoPane; mod+z / mod+shift+z remain undo/redo).
@@ -102,15 +109,15 @@ export default function VideoZoomLayer({
     },
     {
       key: '=',
-      handler: () => onViewportChange(zoomBy(viewport, ZOOM_STEP)),
+      handler: () => onViewportChange(zoomBy(viewport, ZOOM_STEP, fit)),
     },
     {
       key: '+',
-      handler: () => onViewportChange(zoomBy(viewport, ZOOM_STEP)),
+      handler: () => onViewportChange(zoomBy(viewport, ZOOM_STEP, fit)),
     },
     {
       key: '-',
-      handler: () => onViewportChange(zoomBy(viewport, 1 / ZOOM_STEP)),
+      handler: () => onViewportChange(zoomBy(viewport, 1 / ZOOM_STEP, fit)),
     },
   ]);
 
@@ -160,8 +167,7 @@ export default function VideoZoomLayer({
     dragStart.current = null;
     setMarquee(null);
     if (!box || !m || !haveDims) return;
-    const content = computeContentRect(box.width, box.height, frameW, frameH);
-    onViewportChange(viewportFromDragRect(viewport, content, m));
+    onViewportChange(viewportFromDragRect(viewport, box.width, box.height, frameW, frameH, m));
   }, [boxRect, marquee, haveDims, frameW, frameH, viewport, onViewportChange]);
 
   // Escape cancels an in-progress marquee drag.
@@ -191,9 +197,7 @@ export default function VideoZoomLayer({
     if (!zoomed || !drawThumbnail) return;
     const canvas = miniCanvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    let raf = 0;
+    let cancelFrame = () => {};
     const dpr = window.devicePixelRatio || 1;
     const tick = () => {
       const w = Math.floor(miniW * dpr);
@@ -202,11 +206,11 @@ export default function VideoZoomLayer({
         canvas.width = w;
         canvas.height = h;
       }
-      drawThumbnail(ctx, w, h);
-      raf = requestAnimationFrame(tick);
+      drawThumbnail(canvas);
+      cancelFrame = requestFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    cancelFrame = requestFrame(tick);
+    return () => cancelFrame();
   }, [zoomed, drawThumbnail, miniW, miniH]);
 
   const panFromMini = useCallback(
@@ -216,9 +220,9 @@ export default function VideoZoomLayer({
       const r = canvas.getBoundingClientRect();
       const fx = (e.clientX - r.left) / r.width;
       const fy = (e.clientY - r.top) / r.height;
-      onViewportChange(panToFraction(viewport, fx, fy));
+      onViewportChange(panToFraction(viewport, fx, fy, fit));
     },
-    [viewport, onViewportChange],
+    [viewport, onViewportChange, fit.x, fit.y],
   );
 
   const miniDragging = useRef(false);
@@ -243,7 +247,7 @@ export default function VideoZoomLayer({
   }, []);
 
   // Visible-region rectangle drawn over the minimap (shared region math).
-  const region = regionNorm(viewport);
+  const region = regionNorm(viewport, fit);
   const regionStyle: React.CSSProperties = {
     left: `${region.x * 100}%`,
     top: `${region.y * 100}%`,
@@ -314,7 +318,7 @@ export default function VideoZoomLayer({
         <button
           type="button"
           title={tooltips.zoomIn}
-          onClick={() => onViewportChange(zoomBy(viewport, ZOOM_STEP))}
+          onClick={() => onViewportChange(zoomBy(viewport, ZOOM_STEP, fit))}
           className={`${btn} bg-slate-800/80 border-slate-600 text-slate-200 hover:bg-slate-700`}
         >
           <ZoomIn size={18} />
@@ -323,7 +327,7 @@ export default function VideoZoomLayer({
           type="button"
           title={tooltips.zoomOut}
           disabled={!zoomed}
-          onClick={() => onViewportChange(zoomBy(viewport, 1 / ZOOM_STEP))}
+          onClick={() => onViewportChange(zoomBy(viewport, 1 / ZOOM_STEP, fit))}
           className={`${btn} bg-slate-800/80 border-slate-600 text-slate-200 hover:bg-slate-700`}
         >
           <ZoomOut size={18} />

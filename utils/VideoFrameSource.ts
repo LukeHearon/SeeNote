@@ -15,7 +15,7 @@
  * ── Data flow ──────────────────────────────────────────────────────────────────
  *   open:   ftyp+moov bytes → MP4Box.js → sample table (offset/size/cts per frame)
  *   decode: byte ranges of the needed samples → VideoDecoder → VideoFrame cache
- *   draw:   VideoFrame cache → canvas.drawImage
+ *   draw:   VideoFrame cache → canvas (see videoFrameRenderer)
  *
  * Only the `moov` box is parsed, once. Frame bytes are read on demand straight
  * from the file by offset (see utils/mp4Boxes.ts), so the file is never held in
@@ -40,11 +40,13 @@
  */
 
 import { createFile, DataStream, Endianness, type ISOFile, type Sample, type Track, type MP4BoxBuffer } from 'mp4box';
-import { DEFAULT_VIEWPORT, computeContentRect, drawLetterboxed, regionPx, type Viewport } from './videoZoom';
+import { DEFAULT_VIEWPORT, computeContentRect, pictureRect, type Viewport } from './videoZoom';
+import { rendererFor } from './videoFrameRenderer';
 import { getExt } from '../constants';
 import { isWindows } from './platform';
+import { invoke } from '@tauri-apps/api/core';
 import {
-  codecFamily, decoderAcceleration, isNonReferenceSample, keyframeAlignedEnd, keyframeAtOrBefore, mergeSegments, planReadBatches, scanTopLevelBoxes,
+  codecFamily, decoderAcceleration, isNonReferenceSample, keyframeAlignedEnd, keyframeAtOrBefore, mergeSegments, nextKeyframeEnd, planReadBatches, scanTopLevelBoxes,
   type ByteSource, type CodecFamily,
 } from './mp4Boxes';
 
@@ -53,11 +55,25 @@ export type { ByteSource } from './mp4Boxes';
 const DEFAULT_WINDOW_BEFORE_SEC = 2;
 const DEFAULT_WINDOW_AFTER_SEC = 30;
 const GiB = 1024 * 1024 * 1024;
+/** The machine's RAM in GB, from the Rust side. WebKit (macOS, Linux) has no
+ *  navigator.deviceMemory, so without this every Mac and Linux machine was
+ *  sized as a 4 GB one. Null until known, or where Rust can't tell (Windows,
+ *  where WebView2 reports deviceMemory anyway). */
+let systemRamGb: number | null = null;
+export function setSystemMemoryBytes(bytes: number | null | undefined): void {
+  if (typeof bytes === 'number' && bytes > 0) systemRamGb = bytes / GiB;
+}
+try {
+  invoke<number | null>('system_memory_bytes').then(setSystemMemoryBytes, () => { /* not in Tauri */ });
+} catch { /* not in Tauri */ }
+
 /** Real bytes of decoded frames to hold, measured per frame — a software-decoded
  *  1080p I420 frame is ~3 MB, so 2.5 GiB is ~27 s of 1080p. Scaled to the
- *  machine: navigator.deviceMemory is RAM in GB, rounded and capped at 8. */
+ *  machine's RAM: from Rust where it can tell, else navigator.deviceMemory (GB,
+ *  rounded and capped at 8), else assumed 4. */
 function memoryBudgetBytes(): number {
-  const gb = (typeof navigator !== 'undefined' && (navigator as { deviceMemory?: number }).deviceMemory) || 4;
+  const gb = systemRamGb
+    ?? ((typeof navigator !== 'undefined' && (navigator as { deviceMemory?: number }).deviceMemory) || 4);
   if (gb >= 8) return 2.5 * GiB;
   if (gb >= 4) return 1.5 * GiB;
   return 0.75 * GiB;
@@ -141,19 +157,19 @@ export class VideoFrameSource {
     token: number; segs: { keyIdx: number; endIdx: number }[]; wanted: TimeRange[]; promise: Promise<boolean>;
   } | null = null;
   private approxCacheBytes = 0;
-  private readonly memoryBudget = memoryBudgetBytes();
-  private readonly memoryEvictTarget = this.memoryBudget * MEMORY_EVICT_TARGET_FRACTION;
+  // Getters, not fields: the RAM size arrives asynchronously at startup, and a
+  // source opened before it lands should still grow to the real budget.
+  private get memoryBudget(): number { return memoryBudgetBytes(); }
+  private get memoryEvictTarget(): number { return this.memoryBudget * MEMORY_EVICT_TARGET_FRACTION; }
   /** Bytes one decoded frame holds. Starts as an estimate; replaced by the
    *  first decoded frame's real allocation size. */
   private bytesPerFrame = 0;
   private frameBytesMeasured = false;
   /** Current zoom/pan viewport applied by drawAt. Default = whole frame. */
   private viewport: Viewport = DEFAULT_VIEWPORT;
-  /** What the last drawAt put on screen, so an unchanged frame isn't redrawn
-   *  every animation frame while paused. */
-  private lastDrawn: { canvas: unknown; frame: VideoFrame; w: number; h: number; viewport: Viewport } | null = null;
-  /** Likewise for drawThumbnail. */
-  private lastThumb: { canvas: unknown; frame: VideoFrame; w: number; h: number } | null = null;
+  /** The frame the last drawAt asked for. Eviction spares it, so the canvas
+   *  can still be repainted before the next decode. */
+  private onScreen: VideoFrame | null = null;
   /** When non-null, drawAt renders the frame nearest this time instead of the
    *  live playhead — used during paused seeks so intermediate GOP frames don't
    *  flash on the canvas before the target frame is decoded. */
@@ -175,9 +191,9 @@ export class VideoFrameSource {
     return () => { this.changeListeners.delete(listener); };
   }
 
-  private changed(): void {
+  private changed = (): void => {
     this.changeListeners.forEach(l => l());
-  }
+  };
 
   /** Keep the selection's frames resident across eviction churn so replays hit
    *  the cache. Under a subset a selection can cross several kept spans, so it
@@ -266,7 +282,9 @@ export class VideoFrameSource {
           this.height = track.video?.height ?? track.track_height;
           // Conservative until the first frame reports its real size.
           this.bytesPerFrame = this.width * this.height * 4;
+          if (info.isFragmented) throw new Error('fragmented MP4 is not supported');
           this.samples = file.getTrackSamplesInfo(track.id);
+          if (this.samples.length === 0) throw new Error('video track has no samples');
           this.keyTimes = this.samples.filter(x => x.is_sync).map(x => x.cts / x.timescale).sort((a, b) => a - b);
 
           const description = this.buildDecoderDescription(file, track);
@@ -274,20 +292,6 @@ export class VideoFrameSource {
           this.family = codecFamily(track.codec);
           this.nalLengthSize = this.nalLengthSizeOf(file, track);
 
-          this.decoder = new VideoDecoder({
-            output: (frame) => this.onDecodedFrame(frame),
-            error: (e) => {
-              this.opts.onDebugLog?.(`[video] decoder error: ${e.message}`, 'error');
-              // WebCodecs surfaces "no decoder for this codec" as a NotSupportedError
-              // from the decode() call, not from configure() (which accepts the codec
-              // string optimistically). Report it once so the UI can stop presenting
-              // this file as playable in this mode.
-              if (e.name === 'NotSupportedError' && !this.decoderUnsupported) {
-                this.decoderUnsupported = true;
-                this.opts.onDecoderUnsupported?.();
-              }
-            },
-          });
           this.decoderConfig = {
             codec: track.codec,
             description,
@@ -296,7 +300,7 @@ export class VideoFrameSource {
             optimizeForLatency: false,
             hardwareAcceleration: decoderAcceleration(this.family, isWindows),
           };
-          this.decoder.configure(this.decoderConfig);
+          this.createDecoder();
 
           this.opened = true;
           this.opts.onDebugLog?.(
@@ -340,7 +344,9 @@ export class VideoFrameSource {
    * it doesn't spend time on frames nobody is waiting for any more.
    */
   async ensureRanges(ranges: TimeRange[], caller = 'unknown'): Promise<boolean> {
-    if (!this.opened || !this.decoder || this.closed || !this.bytes) return false;
+    if (!this.opened || this.closed || !this.bytes) return false;
+    this.reviveDecoder();
+    if (!this.decoder) return false;
     const wanted = this.withOnScreenFrame(ranges);
     if (wanted.length === 0) return true;
     this.activeRanges = wanted;
@@ -422,43 +428,23 @@ export class VideoFrameSource {
     return true;
   }
 
-  /** Draw the cached frame nearest to (but not after) tSec into ctx. If no
-   *  suitable frame is cached, we draw the earliest frame we have to avoid
-   *  a blank canvas — better stale than empty. */
-  drawAt(ctx: CanvasRenderingContext2D, tSec: number): void {
+  /** Draw the cached frame nearest to (but not after) tSec onto `canvas`. If
+   *  no suitable frame is cached, we draw the earliest frame we have to avoid
+   *  a blank canvas — better stale than empty. Cheap to call every animation
+   *  frame: the renderer skips a draw that would change nothing. */
+  drawAt(canvas: HTMLCanvasElement, tSec: number): void {
     this.currentPlayheadSec = tSec;
     const frame = this.currentFrame(this.frozenDisplaySec ?? undefined);
     if (!frame) return;
-
-    const canvas = ctx.canvas;
-    const last = this.lastDrawn;
-    if (last && last.canvas === canvas && last.frame === frame && last.w === canvas.width && last.h === canvas.height
-      && last.viewport === this.viewport) return;
-    this.lastDrawn = { canvas, frame, w: canvas.width, h: canvas.height, viewport: this.viewport };
     const frameW = frame.displayWidth || this.width;
     const frameH = frame.displayHeight || this.height;
-    // The whole frame letterboxes into this display rect; the zoomed
-    // sub-region maps into the *same* rect, so the picture stays put and
-    // only the visible portion changes — keeping playhead/frame sync intact.
-    const dst = computeContentRect(canvas.width, canvas.height, frameW, frameH);
-    const src = regionPx(this.viewport, frameW, frameH);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    // Use clip + 5-arg drawImage (whole frame scaled) instead of 9-arg
-    // source-rect cropping: WKWebView (Tauri/macOS) ignores the source
-    // rectangle for VideoFrame sources, which would draw the full frame
-    // unzoomed. Scaling the entire frame and clipping to dst is equivalent
-    // and uses only the well-supported draw path.
-    const scale = dst.w / src.w; // == dst.h / src.h (aspect preserved)
-    const fullW = frameW * scale;
-    const fullH = frameH * scale;
-    const originX = dst.x - src.x * scale;
-    const originY = dst.y - src.y * scale;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(dst.x, dst.y, dst.w, dst.h);
-    ctx.clip();
-    ctx.drawImage(frame, originX, originY, fullW, fullH);
-    ctx.restore();
+    // The whole frame is placed per the zoom/pan viewport; the canvas clips
+    // whatever overflows it.
+    const dst = pictureRect(this.viewport, canvas.width, canvas.height, frameW, frameH);
+    this.onScreen = frame;
+    const renderer = rendererFor(canvas);
+    renderer.onInvalidate = this.changed;
+    renderer.draw(frame, dst, { x: 0, y: 0, w: frameW, h: frameH }, frameW, frameH);
   }
 
   /** Update the zoom/pan viewport. Cheap — applied on the next draw. */
@@ -467,17 +453,15 @@ export class VideoFrameSource {
     this.changed();
   }
 
-  /** Draw the *whole* current frame (ignoring the viewport) fitted into a
-   *  w×h context — used by the minimap viewfinder. */
-  drawThumbnail(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  /** Draw the *whole* current frame (ignoring the viewport) letterboxed onto
+   *  `canvas` — used by the minimap viewfinder. */
+  drawThumbnail(canvas: HTMLCanvasElement): void {
     const frame = this.currentFrame();
     if (!frame) return;
-    const last = this.lastThumb;
-    if (last && last.canvas === ctx.canvas && last.frame === frame && last.w === w && last.h === h) return;
-    this.lastThumb = { canvas: ctx.canvas, frame, w, h };
     const frameW = frame.displayWidth || this.width;
     const frameH = frame.displayHeight || this.height;
-    drawLetterboxed(ctx, frame, w, h, frameW, frameH);
+    const dst = computeContentRect(canvas.width, canvas.height, frameW, frameH);
+    rendererFor(canvas).draw(frame, dst, { x: 0, y: 0, w: frameW, h: frameH }, frameW, frameH);
   }
 
   getDimensions(): { width: number; height: number } {
@@ -507,6 +491,12 @@ export class VideoFrameSource {
    *  re-decoding this GOP. See keyframeAlignedEnd. */
   keyframeAlignedEnd(startSec: number, desiredEndSec: number, hardEndSec: number): number {
     return keyframeAlignedEnd(this.keyTimes, startSec, desiredEndSec, hardEndSec, this.getFrameDuration());
+  }
+
+  /** Where a chunk from `startSec` must end to stop just before the next
+   *  keyframe, or null past the last one. See nextKeyframeEnd. */
+  nextKeyframeEnd(startSec: number): number | null {
+    return nextKeyframeEnd(this.keyTimes, startSec, this.getFrameDuration());
   }
 
   /** Seconds of video the frame cache holds before it starts evicting. Decoding
@@ -678,6 +668,37 @@ export class VideoFrameSource {
     return new Uint8Array(stream.buffer.slice(8));
   }
 
+  private createDecoder(): VideoDecoder {
+    const decoder = new VideoDecoder({
+      output: (frame) => this.onDecodedFrame(frame),
+      error: (e) => {
+        this.opts.onDebugLog?.(`[video] decoder error: ${e.message}`, 'error');
+        // WebCodecs surfaces "no decoder for this codec" as a NotSupportedError
+        // from the decode() call, not from configure() (which accepts the codec
+        // string optimistically). Report it once so the UI can stop presenting
+        // this file as playable in this mode.
+        if (e.name === 'NotSupportedError' && !this.decoderUnsupported) {
+          this.decoderUnsupported = true;
+          this.opts.onDecoderUnsupported?.();
+        }
+      },
+    });
+    decoder.configure(this.decoderConfig!);
+    this.decoder = decoder;
+    return decoder;
+  }
+
+  /** Rebuild a decoder that an error closed. A decode error (one corrupt
+   *  sample, say) closes a WebCodecs decoder for good; without this the picture
+   *  would stay frozen for the rest of the track. */
+  private reviveDecoder(): void {
+    if (this.decoder?.state !== 'closed' || this.decoderUnsupported) return;
+    this.opts.onDebugLog?.('[video] decoder was closed by an error; rebuilding it', 'error');
+    this.decoderBusy = false;
+    this.inflight = null;
+    this.createDecoder();
+  }
+
   private onDecodedFrame(frame: VideoFrame): void {
     if (this.closed || frame.timestamp === null) {
       try { frame.close(); } catch { /* */ }
@@ -759,7 +780,7 @@ export class VideoFrameSource {
     const kept: VideoFrame[] = [];
     for (const f of this.frameCache) {
       const t = f.timestamp ?? 0;
-      if (keep.some(r => t >= r.start && t <= r.end)) {
+      if (f === this.onScreen || keep.some(r => t >= r.start && t <= r.end)) {
         kept.push(f);
       } else {
         try { f.close(); } catch { /* */ }
@@ -794,7 +815,7 @@ export class VideoFrameSource {
     for (const pass of [false, true]) { // pass 1 spares pinned frames; pass 2 doesn't
       for (const { i, ts } of order) {
         if (this.approxCacheBytes <= this.memoryEvictTarget) break;
-        if (drop.has(i) || (!pass && this.inPinned(ts))) continue;
+        if (drop.has(i) || this.frameCache[i] === this.onScreen || (!pass && this.inPinned(ts))) continue;
         drop.add(i);
         this.approxCacheBytes -= this.bytesPerFrame;
       }

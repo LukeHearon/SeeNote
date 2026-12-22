@@ -11,10 +11,11 @@ import type { CurrentTimeStore } from '../utils/currentTimeStore';
 import { isLinux } from '../utils/platform';
 import {
   DEFAULT_VIEWPORT,
-  computeContentRect,
+  computeFit,
   drawLetterboxed,
   isZoomed,
   panViewport,
+  pictureRect,
   type Viewport,
 } from '../utils/videoZoom';
 import { videoPane as videoP } from '../copy/ui';
@@ -40,6 +41,14 @@ interface VideoPaneProps {
    *  platforms this is the only signal we get for that failure — open()
    *  can resolve successfully before decode() fails asynchronously. */
   frameSourceDecodeError: boolean;
+  /** True when the canvas path can't show this file at all (format, a failed
+   *  open, or no decoder). Only shown as such under a subset, where the canvas
+   *  is the only renderer that can follow the timeline. */
+  frameSourceUnavailable: boolean;
+  /** False while a subset cuts the timeline. The <video> element can't follow
+   *  a cut timeline, so it is never rendered then, and only Off and Accurate
+   *  can be picked (see subsetVideoMode). */
+  timelineIsIdentity: boolean;
   isAudioTrack: boolean;
   videoSrc: string | null;
   isProcessing: boolean;
@@ -53,8 +62,8 @@ interface VideoPaneProps {
   currentTimeStore: CurrentTimeStore;
   onDebugLog: (msg: string, type?: 'info' | 'error') => void;
   onDurationChange?: (d: number) => void;
-  /** Active video-rendering mode. Determines which player is mounted and
-   *  what the inaccuracy warning says. */
+  /** The video mode IN EFFECT (after subsetVideoMode). Determines which player
+   *  is mounted and what the picker shows. */
   videoMode: VideoMode;
   /** Whether the user has an active selection. Used by `mixed` mode to flip
    *  to the frame-accurate canvas path. */
@@ -76,6 +85,8 @@ export default function VideoPane({
   frameSource,
   frameSourceVersion,
   frameSourceDecodeError,
+  frameSourceUnavailable,
+  timelineIsIdentity,
   isAudioTrack,
   videoSrc,
   isProcessing,
@@ -113,35 +124,34 @@ export default function VideoPane({
   // plays its own audio and must not be muted; VideoElementEngine drives it.
   const videoElementIsTransport = isVideoElementTransport({
     isAudioTrack, hasVideoSrc: !!videoSrc, mode: videoMode, hasSelection, hasFrameSource: !!frameSource,
+    timelineIsIdentity,
   });
-
-  // Pick the warning shown in the top-left corner.
-  //   fast                                 → always: "not frame-accurate"
-  //   mixed + no selection                 → "not frame-accurate until you select"
-  //   mixed + selection but no frameSource → "not frame-accurate (this format)"
-  //   accurate + videoSrc but no frameSource → "format not supported by frame-accurate pipeline"
-  let warning: string | null = null;
-  if (videoSrc && !isAudioTrack && videoMode !== 'off') {
-    if (videoMode === 'fast') {
-      warning = videoP.warnFast;
-    } else if (videoMode === 'mixed') {
-      if (!hasSelection) {
-        warning = videoP.warnMixedNoSelection;
-      } else if (!frameSource) {
-        warning = videoP.warnMixedUnsupported;
-      }
-    } else if (videoMode === 'accurate' && !frameSource) {
-      warning = videoP.warnAccurateUnsupported;
-    }
-  }
+  // Under a cut timeline the <video> element is never shown: until the frame
+  // source is open the pane stays black, and if it can't open, says why.
+  const subsetWithoutCanvas = !timelineIsIdentity && !usingCanvas && !isAudioTrack && videoMode !== 'off';
 
   // ── <video> load-error tracking (Fast / Mixed-without-selection) ───────
   // Native <video> failures are only meaningful for the <video>-driven paths;
   // the canvas (WebCodecs) path has its own independent decode pipeline.
   const [videoLoadErrorCode, setVideoLoadErrorCode] = useState<number | null>(null);
+  // Bumped to remount the <video> element, which makes it load again. A failed
+  // load is sticky on the element; without this, only opening another file
+  // cleared "Can't display this video".
+  const [loadAttempt, setLoadAttempt] = useState(0);
   useEffect(() => {
     setVideoLoadErrorCode(null);
   }, [videoSrc]);
+  const retryVideoLoad = useCallback(() => {
+    setVideoLoadErrorCode(null);
+    setLoadAttempt(n => n + 1);
+  }, []);
+  // A mode change retries a failed load too: picking Fast after an error is the
+  // natural thing to try, and it should work without reopening the file.
+  const errorRef = useRef(videoLoadErrorCode);
+  errorRef.current = videoLoadErrorCode;
+  useEffect(() => {
+    if (errorRef.current !== null) retryVideoLoad();
+  }, [videoMode, retryVideoLoad]);
   const handleVideoLoadError = useCallback((code: number) => {
     // Code 1 (ABORTED) fires routinely when src is swapped/unmounted mid-load
     // — not a real failure, so it's not surfaced.
@@ -217,6 +227,7 @@ export default function VideoPane({
   // always sees the latest viewport without re-registering the listener.
   const viewportRef = useRef(viewport);
   useEffect(() => { viewportRef.current = viewport; }, [viewport]);
+  const fitRef = useRef(computeFit(0, 0, 0, 0));
 
   // ── Pane size + media dimensions (for fallback positioning / minimap) ──
   const containerRef = useRef<HTMLDivElement>(null);
@@ -226,7 +237,7 @@ export default function VideoPane({
     e.preventDefault();
     const dx = e.deltaX / 1500;
     const dy = e.deltaY / 1500;
-    setViewport(prev => panViewport(prev, dx, dy));
+    setViewport(prev => panViewport(prev, dx, dy, fitRef.current));
   });
 
   const [boxSize, setBoxSize] = useState({ w: 0, h: 0 });
@@ -263,23 +274,28 @@ export default function VideoPane({
   const frameW = usingCanvas ? canvasDims?.width ?? 0 : fallbackDims.w;
   const frameH = usingCanvas ? canvasDims?.height ?? 0 : fallbackDims.h;
 
-  const contentRect =
-    !usingCanvas && fallbackDims.w > 0 && boxSize.w > 0
-      ? computeContentRect(boxSize.w, boxSize.h, fallbackDims.w, fallbackDims.h)
+  fitRef.current = computeFit(boxSize.w, boxSize.h, frameW, frameH);
+
+  // Where the zoomed <video> element goes. Null while unzoomed: CSS
+  // object-contain letterboxes it then.
+  const fallbackPicture =
+    !usingCanvas && isZoomed(viewport) && fallbackDims.w > 0 && boxSize.w > 0
+      ? pictureRect(viewport, boxSize.w, boxSize.h, fallbackDims.w, fallbackDims.h)
       : null;
 
   // Minimap thumbnail source — canvas path uses the frame cache; fallback
-  // samples the live <video> element. computeContentRect keeps the same
-  // letterbox math both paths and the main view use.
+  // samples the live <video> element.
   const drawThumbnail = useCallback(
-    (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+    (canvas: HTMLCanvasElement) => {
       if (usingCanvas && frameSource) {
-        frameSource.drawThumbnail(ctx, w, h);
+        frameSource.drawThumbnail(canvas);
         return;
       }
       const v = fallbackVideoRef.current;
-      if (v && v.videoWidth > 0) {
-        drawLetterboxed(ctx, v, w, h, v.videoWidth, v.videoHeight);
+      // null if the canvas path already gave this canvas a WebGL context
+      const ctx = canvas.getContext('2d');
+      if (ctx && v && v.videoWidth > 0) {
+        drawLetterboxed(ctx, v, canvas.width, canvas.height, v.videoWidth, v.videoHeight);
       }
     },
     [usingCanvas, frameSource],
@@ -288,7 +304,7 @@ export default function VideoPane({
   return (
     <div
       ref={containerRef}
-      className="flex-1 relative bg-black flex justify-center items-center"
+      className="flex-1 relative overflow-hidden bg-black flex justify-center items-center"
     >
       {/* Renderer selection:
        *    - "Video Disabled" placeholder when mode=off on a video track
@@ -305,7 +321,17 @@ export default function VideoPane({
           className="w-full h-full"
           style={{ filter: `brightness(${brightness}%) contrast(${contrast}%)` }}
         >
-          {usingCanvas ? (
+          {subsetWithoutCanvas ? (
+            frameSourceUnavailable ? (
+              <div className="w-full h-full flex flex-col items-center justify-center bg-black text-slate-400 text-center px-8 select-none">
+                <VideoOff size={40} className="mb-3 opacity-60" />
+                <p className="text-base font-medium text-slate-300">{videoP.subsetVideoUnavailable}</p>
+                <p className="text-sm text-slate-500 mt-2 max-w-md">{videoP.subsetVideoUnavailableHint}</p>
+              </div>
+            ) : (
+              <div className="w-full h-full bg-black" />
+            )
+          ) : usingCanvas ? (
             <CanvasVideoPlayer
               key={frameSourceVersion}
               frameSource={frameSource!}
@@ -315,12 +341,12 @@ export default function VideoPane({
             />
           ) : (
             <VideoPlayer
+              key={loadAttempt}
               src={videoSrc}
               isAudio={isAudioTrack}
               onDurationChange={onDurationChange}
               onDebugLog={onDebugLog}
-              viewport={viewport}
-              contentRect={contentRect}
+              pictureRect={fallbackPicture}
               playsOwnAudio={videoElementIsTransport}
               onVideoDims={handleVideoDims}
               onVideoElement={handleVideoElement}
@@ -330,7 +356,7 @@ export default function VideoPane({
         </div>
       )}
 
-      {!showDisabledPlaceholder &&
+      {!showDisabledPlaceholder && !subsetWithoutCanvas &&
         ((!usingCanvas && (isDecodeError || isReadError)) || (usingCanvas && frameSourceDecodeError)) && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black text-slate-300 text-center px-8 select-none">
           <AlertCircle size={40} className="mb-3 text-[#e65161]" />
@@ -346,10 +372,19 @@ export default function VideoPane({
           ) : (
             <p className="text-sm text-slate-400 mt-2 max-w-md">{videoP.codecErrorRead}</p>
           )}
+          {!usingCanvas && (
+            <button
+              type="button"
+              onClick={retryVideoLoad}
+              className="mt-4 px-3 py-1 rounded bg-slate-700 hover:bg-slate-600 text-sm text-slate-200 transition-colors"
+            >
+              {videoP.retryLoad}
+            </button>
+          )}
         </div>
       )}
 
-      {hasVideo && !isProcessing && !isDecodeError && !isReadError && !frameSourceDecodeError && (
+      {hasVideo && !subsetWithoutCanvas && !isProcessing && !isDecodeError && !isReadError && !frameSourceDecodeError && (
         <VideoZoomLayer
           viewport={viewport}
           onViewportChange={handleViewportChange}
@@ -378,15 +413,6 @@ export default function VideoPane({
           <Loader2 className="animate-spin text-white" size={40} />
         </div>
       )}
-      {warning && (
-        <div
-          className="absolute top-2 left-2 z-30 text-[#e65161] cursor-default"
-          data-tooltip={warning}
-        >
-          <AlertCircle size={20} />
-        </div>
-      )}
-
       {/* Bottom-left video-mode picker. Collapsed to current mode label until hovered. */}
       <div
         className="absolute left-2 bottom-2 z-30 pointer-events-auto group"
@@ -422,21 +448,26 @@ export default function VideoPane({
             {(['off', 'fast', 'mixed', 'accurate'] as VideoMode[]).map(mode => {
               const tooltips: Record<VideoMode, string> = {
                 off: 'No video display. Audio only — lightest on the CPU.',
-                fast: "Smooth playback, but video runs independently — audio filters disabled, playhead approximate. Rate adjustable 0.5–2×. Best for slow machines.",
-                mixed: 'Outside a selection, video plays independently (rate 0.5–2×). Inside a selection, audio filters apply and the picture locks to the audio clock.',
+                fast: "Smooth playback, but video runs independently — playhead approximate. Rate adjustable 0.5–2×. Best for slow machines.",
+                mixed: 'Outside a selection, video plays independently (rate 0.5–2×). Inside a selection, the picture locks to the audio clock.',
                 accurate: 'Full frame-accurate sync throughout. Heaviest on the CPU. MP4/MOV only — other formats fall back automatically.',
               };
               const active = isAudioTrack ? mode === 'off' : displayMode === mode;
+              // Under a cut timeline Fast and Mixed would still mean Accurate.
+              const locked = !timelineIsIdentity && (mode === 'fast' || mode === 'mixed');
               return (
                 <button
                   key={mode}
                   type="button"
+                  disabled={locked}
                   onClick={() => onVideoModeChange(mode)}
-                  data-tooltip={tooltips[mode]}
+                  data-tooltip={locked ? videoP.subsetModeLocked : tooltips[mode]}
                   className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
                     active
                       ? 'bg-[#e65161] text-white'
-                      : 'text-slate-300 hover:bg-slate-700'
+                      : locked
+                        ? 'text-slate-600 cursor-default'
+                        : 'text-slate-300 hover:bg-slate-700'
                   }`}
                 >
                   {mode.charAt(0).toUpperCase() + mode.slice(1)}

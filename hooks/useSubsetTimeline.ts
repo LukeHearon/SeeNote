@@ -43,11 +43,11 @@ export interface SubsetTimelineApi {
   /** The activations re-expressed on the display axis, keeping only the kept frames. */
   displayBuzzdetectData: BuzzdetectData | null;
   /**
-   * The video mode in effect. While a subset is on, video runs on the canvas
-   * path (Accurate), the only one that can follow a timeline jumping between
-   * distant parts of the file — or is off for files without a frame source. See
-   * subsetVideoMode. The user's own videoMode preference is left untouched —
-   * this only overrides what's in effect right now.
+   * The video mode in effect. While a subset cuts the timeline, only the
+   * frame-accurate canvas can follow it — the <video> element plays the file
+   * straight through — so any mode but Off becomes Accurate. The user's own
+   * videoMode preference is left untouched — this only overrides what's in
+   * effect right now. See subsetVideoMode.
    */
   effectiveVideoMode: VideoMode;
   // Mirrors for callbacks and rAF loops that must not re-bind on every threshold nudge.
@@ -82,8 +82,6 @@ export function useSubsetTimeline(
   buzzdetect: BuzzdetectApi,
   duration: number,
   videoMode: VideoMode,
-  /** Whether the open track can use the canvas (VideoFrameSource) path. */
-  frameSourceCapable: boolean,
 ): SubsetTimelineApi {
   const {
     buzzdetectData, buzzdetectSubsetEnabled, buzzdetectSubsetThresholds, buzzdetectThresholds,
@@ -154,7 +152,7 @@ export function useSubsetTimeline(
   const displayDurationRef = useRef(displayDuration);
   displayDurationRef.current = displayDuration;
 
-  const effectiveVideoMode: VideoMode = subsetVideoMode(videoMode, subsetActive, frameSourceCapable);
+  const effectiveVideoMode = subsetVideoMode(videoMode, timeline.identity);
   const effectiveVideoModeRef = useRef(effectiveVideoMode);
   effectiveVideoModeRef.current = effectiveVideoMode;
 

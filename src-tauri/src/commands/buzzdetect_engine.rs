@@ -200,6 +200,24 @@ pub fn buzzdetect_default_app_path(app: tauri::AppHandle) -> Option<String> {
         .map(|p| p.to_string_lossy().to_string())
 }
 
+/// A temporary results folder for analyzing `path` without saving beside it
+/// (single-file mode): one per file, in the app's cache, created if needed.
+/// Kept between runs, so a stopped analysis resumes; the OS may clear it.
+#[tauri::command]
+pub fn buzzdetect_temp_dir(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut h);
+    let dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join("buzzdetect")
+        .join(format!("{:016x}", h.finish()));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.to_string_lossy().to_string())
+}
+
 /// One analysis: a single file, by its path under the media root.
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -224,6 +242,14 @@ pub struct RunRequest {
     /// Run at a lower CPU priority.
     #[serde(default)]
     pub low_priority: bool,
+    /// Check and write the output folder's manifest. Off for a single file
+    /// analyzed beside its audio, which shouldn't lock that folder.
+    #[serde(default = "default_true")]
+    pub write_manifest: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// The command line for a run. `--classes_out` takes any number of values, so
@@ -252,8 +278,12 @@ fn run_args(req: &RunRequest) -> Vec<String> {
         req.low_priority.to_string(),
         "--verbosity_print".to_string(),
         "INFO".to_string(),
-        "--classes_out".to_string(),
     ];
+    // Only when off: an engine from before the option still runs the rest.
+    if !req.write_manifest {
+        args.extend(["--write_manifest".to_string(), "false".to_string()]);
+    }
+    args.push("--classes_out".to_string());
     args.extend(req.classes_out.iter().cloned());
     args
 }
@@ -327,6 +357,19 @@ pub async fn start_buzzdetect_run(req: RunRequest, on_event: Channel<RunEvent>) 
         .stderr(Stdio::piped());
     if let Some(models) = user_models_dir_for_child() {
         cmd.env("BUZZDETECT_MODELS_PATH", models);
+    }
+    // buzzdetect's CUDA build ships the NVIDIA runtime as loose libraries in
+    // `engine-payload/nvidia`, which onnxruntime loads by bare name, so that
+    // folder has to be on the child's library search path from the start, as
+    // the buzzdetect app does it (its start_analysis).
+    let nvidia = engine.workdir.join("nvidia");
+    if nvidia.is_dir() {
+        let var = if cfg!(windows) { "PATH" } else { "LD_LIBRARY_PATH" };
+        let mut search = vec![nvidia];
+        search.extend(std::env::split_paths(&std::env::var_os(var).unwrap_or_default()));
+        if let Ok(joined) = std::env::join_paths(search) {
+            cmd.env(var, joined);
+        }
     }
     // Its own process group, so a stop that has to escalate reaches the whole
     // engine and not just a launcher.
@@ -521,6 +564,7 @@ mod tests {
             use_gpu: true,
             fp16: true,
             low_priority: false,
+            write_manifest: false,
         };
         let args = run_args(&req);
         let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
@@ -529,6 +573,7 @@ mod tests {
         assert_eq!(after("--analyzers_gpu"), "1");
         assert_eq!(after("--analyzers_cpu"), "0");
         assert_eq!(after("--low_priority"), "false");
+        assert_eq!(after("--write_manifest"), "false");
         assert_eq!(&args[args.len() - 3..], ["--classes_out", "ins_buzz", "human"]);
     }
 

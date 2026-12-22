@@ -15,7 +15,6 @@ export const tooltips = {
   editSelection: (label: string) => `Edit selection ${label}`,
   setSelection: (label: string) => `Set selection ${label}`,
   setAllDurations: 'Set the duration of every selected annotation (each keeps its start)',
-  get filterDisabledByMode() { return getOverride('tooltips.filterDisabledByMode') ?? "Audio filters not available in Fast mode"; },
   get filterTool() { return getOverride('tooltips.filterTool') ?? "Ready filter tool (Shift+F)"; },
   get resetSpeed() { return getOverride('tooltips.resetSpeed') ?? "Return to 1.0× (R)"; },
   get restoreSpeed() { return getOverride('tooltips.restoreSpeed') ?? "Toggle playback rate (R)"; },

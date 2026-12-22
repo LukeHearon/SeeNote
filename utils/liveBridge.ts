@@ -63,7 +63,6 @@ export interface LiveSnapshot {
   canGoNextAnnotation: boolean;
   playheadLocked: boolean;
   filterToolActive: boolean;
-  filterUnavailable: boolean;
   filterEnabled: boolean;
   filterStrength: number;
   bandPassFilter: BandPassFilter | null;

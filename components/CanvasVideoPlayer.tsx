@@ -24,7 +24,9 @@ interface CanvasVideoPlayerProps {
 /**
  * Renders video frames from a VideoFrameSource onto a canvas. The canvas is
  * sized to its container (CSS-driven); each draw matches the backing store to
- * the displayed size and calls frameSource.drawAt(ctx, t).
+ * the displayed size and calls frameSource.drawAt(canvas, t). The
+ * canvas's context (2D or WebGL) is created by the frame renderer on the first
+ * draw — see utils/videoFrameRenderer.
  *
  * Draws on demand: when the playhead moves (every frame of playback), when the
  * frame source has something new to show, and on a resize or render. A paused
@@ -42,11 +44,6 @@ export default function CanvasVideoPlayer({ frameSource, getFrameTime, currentTi
     const container = containerRef.current;
     if (!canvas || !container) {
       onDebugLog?.(`[canvasvp] mount: canvas=${!!canvas} container=${!!container}`, 'error');
-      return;
-    }
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      onDebugLog?.('[canvasvp] getContext(2d) returned null', 'error');
       return;
     }
     onDebugLog?.('[canvasvp] drawing starts');
@@ -67,7 +64,7 @@ export default function CanvasVideoPlayer({ frameSource, getFrameTime, currentTi
         lastH = targetH;
         onDebugLog?.(`[canvasvp] canvas sized ${targetW}x${targetH} (container=${rect.width}x${rect.height} dpr=${dpr})`);
       }
-      frameSource.drawAt(ctx, getFrameTime());
+      frameSource.drawAt(canvas, getFrameTime());
       draws++;
     });
     frameRef.current = frame;

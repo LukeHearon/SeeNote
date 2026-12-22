@@ -587,6 +587,7 @@ const AnnotationOverlay: React.FC<AnnotationOverlayProps> = ({
                {(editingInputId === annotation.id || (isSelected && annotation.text === '')) ? (
                        <AnnotationLabelInput
                            annotation={annotation}
+                           groupIds={isMulti ? multiSelectedIds : undefined}
                            annotations={annotations}
                            annotationTools={annotationTools}
                            isSelected={isSelected}

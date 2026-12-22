@@ -337,7 +337,10 @@ export class AudioEngine implements PlaybackTransport {
     this.fileChannels = info.channels;
     // Source duration lives on the timeline (identity until a subset is set).
     this.timeline = identityTimeline(info.duration_secs);
+    // Both cursors: the cancel above snapshotted the OLD file's position, and a
+    // resume starts from the scheduled one (see getResumeTime).
     this.pausedAt = 0;
+    this.pausedAtSched = 0;
 
     return {
       sampleRate: info.sample_rate,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
 import type { MultiTierSpectrogramCache } from '../MultiTierSpectrogramCache';
+import { requestFrame } from '../utils/windowRegistry';
 
 /**
  * Re-renders the window when the chunk cache it holds in a ref has been
@@ -26,7 +27,7 @@ export function useChunkCacheVersion(
   chunkCacheRef: MutableRefObject<MultiTierSpectrogramCache | null>,
 ): { bumpCacheVersion: () => void } {
   const [, setVersion] = useState(0);
-  const frameRef = useRef<number | null>(null);
+  const frameRef = useRef<(() => void) | null>(null);
   // The cache as of the last render of the owning component.
   const renderedRef = useRef(chunkCacheRef.current);
   renderedRef.current = chunkCacheRef.current;
@@ -34,14 +35,14 @@ export function useChunkCacheVersion(
   const bumpCacheVersion = useCallback(() => {
     if (chunkCacheRef.current === renderedRef.current) return; // nothing new to hand down
     if (frameRef.current !== null) return; // already scheduled for this frame
-    frameRef.current = requestAnimationFrame(() => {
+    frameRef.current = requestFrame(() => {
       frameRef.current = null;
       setVersion(v => v + 1);
     });
   }, [chunkCacheRef]);
 
   useEffect(() => () => {
-    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+    frameRef.current?.();
   }, []);
 
   return { bumpCacheVersion };

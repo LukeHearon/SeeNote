@@ -149,6 +149,15 @@ export function keyframeAtOrBefore(keyTimes: readonly number[], t: number): numb
  * the last keyframe before `desiredEnd` instead; with no keyframe in reach,
  * returns `desiredEnd` clamped to `hardEnd` (an unaligned chunk).
  */
+/** Where a chunk starting at `start` must end to stop just before the next
+ *  keyframe (half a frame early, as keyframeAlignedEnd ends), or null when no
+ *  keyframe follows `start`. */
+export function nextKeyframeEnd(keyTimes: readonly number[], start: number, frameDur: number): number | null {
+  const half = frameDur / 2;
+  const i = lastAtOrBefore(keyTimes, start + half) + 1;
+  return i < keyTimes.length ? keyTimes[i] - half : null;
+}
+
 export function keyframeAlignedEnd(
   keyTimes: readonly number[], start: number, desiredEnd: number, hardEnd: number, frameDur: number,
 ): number {

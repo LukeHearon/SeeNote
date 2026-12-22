@@ -129,9 +129,9 @@ export function analysisProblem(
 ): string | null {
   const blocker = manifestBlocker(manifest);
   if (blocker) return blocker;
-  if (!s || !s.modelname) return 'Choose a model under Project Settings → buzzdetect.';
+  if (!s || !s.modelname) return 'Choose a model in the buzzdetect analysis settings.';
   const model = models.find(m => m.name === s.modelname);
-  if (!model) return `The buzzdetect install has no model named ${s.modelname}.`;
+  if (!model) return `The buzzdetect app has no model named ${s.modelname}. Import it in buzzdetect's Models window.`;
   if (s.classesOut.length === 0) return 'Choose at least one class to output.';
   const unknown = s.classesOut.filter(c => !model.classes.includes(c));
   if (unknown.length) return `${s.modelname} has no class named ${unknown.join(', ')}.`;
@@ -186,8 +186,8 @@ export function progressFraction(p: RunProgress): number | null {
 /** The message a run should show for a line of the engine's output, if the
  * line reports a failure: an engine too old for `--only`, or a logged ERROR. */
 export function engineErrorFromLine(line: string): string | null {
-  if (/unrecognized arguments:.*--only/.test(line)) {
-    return 'This version of buzzdetect cannot analyze a single file. Update buzzdetect to the latest version.';
+  if (/unrecognized arguments:.*--(only|write_manifest)/.test(line)) {
+    return 'This version of buzzdetect is too old to analyze from SeeNote. Update buzzdetect to the latest version.';
   }
   const logged = line.match(/\[ERROR\]\s*(.+)$/);
   if (logged) return logged[1].trim();
@@ -225,4 +225,36 @@ export function rollingRate(chunks: ChunkDone[], now: number, startedAt: number 
   const from = now - RATE_WINDOW_MS;
   const audio = chunks.reduce((sum, c) => (c.at > from && c.at <= now ? sum + c.audioS : sum), 0);
   return audio / (span / 1000);
+}
+
+/** Where a run reads and writes: the engine walks `dirAudio` for just `file`
+ *  (relative to it) and writes `{file without extension}_buzzdetect.csv`, with
+ *  its manifest, into `dirOut`. */
+export interface BuzzdetectRunTarget {
+  dirAudio: string;
+  dirOut: string;
+  file: string;
+  /** Check and write `dirOut`'s manifest (default true). Off for a single
+   *  file, whose results shouldn't lock the folder they sit in. */
+  writeManifest?: boolean;
+}
+
+/** The finished and in-progress result files a run on `t` writes. */
+export function runResultPaths(t: BuzzdetectRunTarget): { complete: string; partial: string } {
+  const base = `${t.dirOut.replace(/[/\\]+$/, '')}/${t.file.replace(/\.[^./\\]*$/, '')}`;
+  return { complete: `${base}_buzzdetect.csv`, partial: `${base}_buzzpart.csv` };
+}
+
+const stripActivation = (name: string) => name.replace(/^activation_/, '');
+
+/**
+ * Whether an unfinished results file can be resumed by a run with these
+ * classes. buzzdetect appends new rows to the partial file under the header
+ * it already has, so a run with other classes would write misaligned columns.
+ * Compared without the `activation_` prefix, which the reader may have trimmed.
+ */
+export function partialMatchesClasses(neurons: string[], classesOut: string[]): boolean {
+  const have = new Set(neurons.map(stripActivation));
+  const want = new Set(classesOut.map(stripActivation));
+  return have.size === want.size && [...want].every(c => have.has(c));
 }

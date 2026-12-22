@@ -177,7 +177,8 @@ export interface SpectrogramHandle {
   applyWheel: (deltaX: number, deltaY: number, ctrlKey: boolean, metaKey: boolean, clientX: number) => void;
   zoomIn: () => void;
   zoomOut: () => void;
-  focusAnnotationInput: (id: string) => void;
+  /** Given several ids, opens the editor on the first one in view. */
+  focusAnnotationInput: (...ids: string[]) => void;
 }
 
 
@@ -363,7 +364,14 @@ const Spectrogram = forwardRef<SpectrogramHandle, SpectrogramProps>(({
   // Open one annotation's inline label editor and put the caret in it. Shared
   // by the imperative handle, the pencil button, and the Alt-drag creation of
   // an unnamed Custom annotation.
-  const focusAnnotationInput = useCallback((id: string) => {
+  const focusAnnotationInput = useCallback((...ids: string[]) => {
+    // Only boxes near the view are mounted, so of a group pick one that is in it.
+    const pps = pixelsPerSecondRef.current;
+    const left = scrollLeftRef.current;
+    const right = left + (containerRef.current?.clientWidth ?? 0);
+    const id = ids.find(candidate => layeredAnnotationsRef.current.some(
+      a => a.id === candidate && a.end * pps >= left && a.start * pps <= right,
+    )) ?? ids[0];
     setEditingInputId(id);
     setPencilClickedId(id);
   }, []);

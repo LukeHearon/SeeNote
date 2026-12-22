@@ -3871,13 +3871,15 @@ dependencies = [
 
 [[package]]
 name = "seenote"
-version = "0.24.0"
+version = "0.25.0"
 dependencies = [
  "anyhow",
  "flate2",
  "git2",
+ "http",
  "http-range",
  "keyring",
+ "libc",
  "mime_guess",
  "open",
  "percent-encoding",

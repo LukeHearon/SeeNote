@@ -64,7 +64,6 @@ export function FilePanelHeaderButtons({
   const expandInTotalSlot = columns?.total ?? false;
   return (
     <div className={`flex items-center flex-none ${aligned ? '' : 'gap-0.5'}`} data-help-target="file-panel-header">
-      {!expandInTotalSlot && expandButton}
       {slot(columns?.annotation, (
         <PresenceFilterButton
           icon={StickyNote}
@@ -83,7 +82,7 @@ export function FilePanelHeaderButtons({
       ))}
       {/* Over the total column when it's showing (empty while shuffling, which
           has no tree to expand — the slot still keeps the others aligned). */}
-      {expandInTotalSlot && slot(true, expandButton)}
+      {expandInTotalSlot ? slot(true, expandButton) : expandButton}
     </div>
   );
 }

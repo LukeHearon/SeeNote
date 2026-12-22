@@ -1,6 +1,6 @@
 [package]
 name = "seenote"
-version = "0.24.0"
+version = "0.25.0"
 edition = "2021"
 
 [lib]
@@ -51,12 +51,18 @@ git2 = { version = "0.19", default-features = false, features = ["vendored-libgi
 # scheme works fine for fetch/images. See src-tauri/src/commands/video_server.rs.
 tiny_http = "0.12"
 http-range = "0.1"
+http = "1"
 percent-encoding = "2"
 mime_guess = "2"
 # Archive extraction for "Open Project > From Archive" (commands/archive.rs).
 zip = "2"
 tar = "0.4"
 flate2 = "1"
+
+# Total RAM via sysctl, to size the video frame cache (commands/diagnostics.rs).
+# Already in the tree through other crates.
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
 
 # Build dependencies optimized even in dev builds.
 #
